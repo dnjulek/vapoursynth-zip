@@ -37,14 +37,14 @@ fn adaptiveBinarizeGetFrame(n: c_int, activation_reason: vs.ActivationReason, in
 
         defer src.deinit();
         defer src2.deinit();
-        const dst = src.newVideoFrame();
+        const dst = src.newVideoFrame(.{});
 
         var plane: u32 = 0;
         while (plane < d.vi.format.numPlanes) : (plane += 1) {
-            var srcp = src.getReadSlice(plane);
-            var srcp2 = src2.getReadSlice(plane);
-            var dstp = dst.getWriteSlice(plane);
-            const w, const h, const stride = src.getDimensions(plane);
+            var srcp = src.getReadSlice(u8, plane);
+            var srcp2 = src2.getReadSlice(u8, plane);
+            var dstp = dst.getWriteSlice(u8, plane);
+            const w, const h, const stride = src.getDimensions(u8, plane).tuple();
 
             // tab[src1 + 255 - src2] == 255 exactly when src2 - src1 >= c
             const cv: IV = @splat(d.c);
@@ -67,7 +67,7 @@ fn adaptiveBinarizeGetFrame(n: c_int, activation_reason: vs.ActivationReason, in
         }
 
         const dst_prop = dst.getPropertiesRW();
-        dst_prop.setRange(.FULL);
+        dst_prop.setReservedProp(.Range, .FULL);
         return dst.frame;
     }
 
@@ -102,7 +102,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
         return;
     }
 
-    const c_param = map_in.getValue(i32, "c") orelse 3;
+    const c_param = map_in.get(i32, "c") orelse 3;
     // src2 - src1 ranges [-255, 255], so clamping keeps all comparisons intact
     d.c = @intCast(math.clamp(c_param, -256, 256));
 

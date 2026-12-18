@@ -10,7 +10,6 @@ const vszip = @import("../vszip.zig");
 
 const vapoursynth = vszip.vapoursynth;
 const vs = vapoursynth.vapoursynth4;
-const vsh = vapoursynth.vshelper;
 const ZAPI = vapoursynth.ZAPI;
 const Maps = hz.Maps;
 
@@ -37,9 +36,9 @@ fn parseInputs(m: *const Maps) !setup.Data.Inputs {
     const sample_mode = try m.getValue(i32, "sample_mode", 2, 1, 7);
     const range = try m.getValue(i32, "range", 15, 0, 255);
     const seed = try m.getValue(i32, "seed", 0, math.minInt(i32), math.maxInt(i32));
-    const blur_first = m.in.getBool("blur_first") orelse true;
-    const dynamic_grain = m.in.getBool("dynamic_grain") orelse false;
-    const keep_tv_range = m.in.getBool("keep_tv_range") orelse false;
+    const blur_first = m.in.get(bool, "blur_first") orelse true;
+    const dynamic_grain = m.in.get(bool, "dynamic_grain") orelse false;
+    const keep_tv_range = m.in.get(bool, "keep_tv_range") orelse false;
     const angle_boost = try m.getValue(f32, "angle_boost", 1.5, 0, math.maxInt(u16));
     const max_angle = try m.getValue(f32, "max_angle", 0.15, 0, 1);
     const random_param_ref = try m.getValue(f64, "random_param_ref", 1.0, 0, 255);
@@ -77,12 +76,12 @@ fn F3KDBInt(comptime mode: Mode, comptime blur_first: bool, comptime add_grain: 
             } else if (activation_reason == .AllFramesReady) {
                 const src = zapi.initZFrame(d.node, n);
                 defer src.deinit();
-                const dst = src.newVideoFrame();
+                const dst = src.newVideoFrame(.{});
 
                 inline for (0..np) |plane| {
-                    const src_slice = src.getReadSlice2(u16, plane);
-                    const dst_slice = dst.getWriteSlice2(u16, plane);
-                    const stride = src.getStride(plane) >> 1;
+                    const src_slice = src.getReadSlice(u16, plane);
+                    const dst_slice = dst.getWriteSlice(u16, plane);
+                    const stride = src.getStride(u8, plane) >> 1;
                     const width = src.getWidth(plane);
                     const height = src.getHeight(plane);
                     var grain = if (add_grain[plane]) k.tb.grain_int[plane];
@@ -132,12 +131,12 @@ fn F3KDBFloat(comptime mode: Mode, comptime blur_first: bool, comptime add_grain
             } else if (activation_reason == .AllFramesReady) {
                 const src = zapi.initZFrame(d.node, n);
                 defer src.deinit();
-                const dst = src.newVideoFrame();
+                const dst = src.newVideoFrame(.{});
 
                 inline for (0..np) |plane| {
-                    const src_slice = src.getReadSlice2(f32, plane);
-                    const dst_slice = dst.getWriteSlice2(f32, plane);
-                    const stride = src.getStride(plane) >> 2;
+                    const src_slice = src.getReadSlice(f32, plane);
+                    const dst_slice = dst.getWriteSlice(f32, plane);
+                    const stride = src.getStride(u8, plane) >> 2;
                     const width = src.getWidth(plane);
                     const height = src.getHeight(plane);
                     var grain = if (add_grain[plane]) k.tb.grain_float[plane];
@@ -189,18 +188,18 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
 
     const zapi = ZAPI.init(vsapi, core, null);
     const zin = zapi.initZMap(in);
-    const zout = zapi.initZMap2(out, &print_buf);
+    const zout = zapi.initZMapWithBuf(out, &print_buf);
     const maps = Maps.init(&zin, &zout, filter_name);
 
     d.node, const vi_in = zin.getNodeVi("clip").?;
-    if (!vsh.isConstantVideoFormat(vi_in)) {
-        zout.setError2("{s}: clip must have constant format [{}x{}-{}]", .{ filter_name, vi_in.width, vi_in.height, vi_in.format.colorFamily });
+    if (!vi_in.isConstant()) {
+        zout.setErrorFmt("{s}: clip must have constant format [{}x{}-{}]", .{ filter_name, vi_in.width, vi_in.height, vi_in.format.colorFamily });
         zapi.freeNode(d.node);
         return;
     }
 
     if (vi_in.format.sampleType == .Float and vi_in.format.bitsPerSample != 32) {
-        zout.setError2("{s}: only 32-bit format is supported when float clip", .{filter_name});
+        zout.setErrorFmt("{s}: only 32-bit format is supported when float clip", .{filter_name});
         zapi.freeNode(d.node);
         return;
     }
@@ -231,7 +230,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
     d.k.configure(inputs);
 
     d.k.tb = setup.TempBuff.init(&d.k) catch {
-        zout.setError2("{s}: failed to initialize temp buffer (out of memory)", .{filter_name});
+        zout.setErrorFmt("{s}: failed to initialize temp buffer (out of memory)", .{filter_name});
         zapi.freeNode(d.node);
         return;
     };

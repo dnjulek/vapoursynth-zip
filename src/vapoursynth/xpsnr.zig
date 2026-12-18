@@ -7,7 +7,6 @@ const vszip = @import("../vszip.zig");
 
 const vapoursynth = vszip.vapoursynth;
 const vs = vapoursynth.vapoursynth4;
-const vsh = vapoursynth.vshelper;
 const vsc = vapoursynth.vsconstants;
 const ZAPI = vapoursynth.ZAPI;
 const Mutex = std.Io.Mutex;
@@ -66,17 +65,17 @@ fn XPSNR(comptime T: type) type {
                 defer if (src_p1) |f| f.deinit();
                 defer if (src_p2) |f| f.deinit();
 
-                const orgp = src1.getReadSlices2(T);
-                const recp = src2.getReadSlices2(T);
-                const prv1: ?[]const T = if (src_p1) |f| f.getReadSlice2(T, 0) else null;
-                const prv2: ?[]const T = if (src_p2) |f| f.getReadSlice2(T, 0) else null;
+                const orgp = src1.getReadSlices(T);
+                const recp = src2.getReadSlices(T);
+                const prv1: ?[]const T = if (src_p1) |f| f.getReadSlice(T, 0) else null;
+                const prv2: ?[]const T = if (src_p2) |f| f.getReadSlice(T, 0) else null;
                 var wsse64 = [3]u64{ 0, 0, 0 };
                 var cur_xpsnr = [3]f64{ math.inf(f64), math.inf(f64), math.inf(f64) };
 
                 var strides: [3]u32 = .{ 0, 0, 0 };
                 var c: u32 = 0;
                 while (c < d.num_comps) : (c += 1) {
-                    strides[c] = src1.getStride2(T, c);
+                    strides[c] = src1.getStride(T, c);
                 }
 
                 filter.getWSSE(T, orgp, recp, prv1, prv2, &wsse64, d.width, d.height, strides, d.depth, d.num_comps, d.frame_rate, d.temporal) catch return hz.frameOom(&zapi, filter_name, dst);
@@ -160,9 +159,9 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, user_data: ?*anyopaque, core: ?
     d.vi = zapi.getVideoInfo(d.node1);
     hz.compareNodes(map_out, &.{ d.node1, d.node2 }, .SAME_LEN, filter_name, &zapi) catch return;
 
-    d.temporal = map_in.getBool("temporal") orelse true;
+    d.temporal = map_in.get(bool, "temporal") orelse true;
 
-    d.verbose = map_in.getBool("verbose") orelse true;
+    d.verbose = map_in.get(bool, "verbose") orelse true;
 
     d.depth = @intCast(d.vi.format.bitsPerSample);
     d.max_error_64 = filter.maxError64(d.depth);

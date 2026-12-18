@@ -64,7 +64,7 @@ fn Wnnm(comptime BS: ?u32) type {
             defer src.deinit();
             const ref = if (d.ref_node != null) zapi.initZFrame(d.ref_node, n) else src.addFrameRef();
             defer ref.deinit();
-            const dst = src.newVideoFrame2(d.cfg.process);
+            const dst = src.newVideoFrameCopyPlanes(d.cfg.process);
 
             const bufs = acquireBufs(d) orelse return hz.frameOom(&zapi, filter_name, dst);
 
@@ -72,10 +72,10 @@ fn Wnnm(comptime BS: ?u32) type {
             while (plane < d.vi.format.numPlanes) : (plane += 1) {
                 if (!d.cfg.process[plane]) continue;
 
-                const w, const h, const stride = src.getDimensions2(f32, plane);
-                const srcp = src.getReadSlice2(f32, plane);
-                const refp = ref.getReadSlice2(f32, plane);
-                const dstp = dst.getWriteSlice2(f32, plane);
+                const w, const h, const stride = src.getDimensions(f32, plane).tuple();
+                const srcp = src.getReadSlice(f32, plane);
+                const refp = ref.getReadSlice(f32, plane);
+                const dstp = dst.getWriteSlice(f32, plane);
 
                 const intermediate = bufs.intermediate[0 .. 2 * h * w];
                 @memset(intermediate, 0.0);
@@ -115,12 +115,12 @@ fn Wnnm(comptime BS: ?u32) type {
                 while (plane < d.vi.format.numPlanes) : (plane += 1) {
                     if (!d.cfg.process[plane]) continue;
                     const any = self.fr.src[0];
-                    const w, const h, const stride = any.getDimensions2(f32, plane);
+                    const w, const h, const stride = any.getDimensions(f32, plane).tuple();
                     for (0..nf) |z| {
                         const f = bc.clampFrame(m, @as(i64, @intCast(z)) - r, d.vi.numFrames);
                         const k: usize = @intCast(f - self.fr.lo);
-                        srcps[z] = self.fr.src[k].getReadSlice2(f32, plane);
-                        refps[z] = self.fr.ref[k].getReadSlice2(f32, plane);
+                        srcps[z] = self.fr.src[k].getReadSlice(f32, plane);
+                        refps[z] = self.fr.ref[k].getReadSlice(f32, plane);
                     }
                     const rows = filter.ringRows(&d.cfg, h);
                     const ring = try self.bufs.ensureRing(nf * 2 * @as(usize, filter.ringRows(&d.cfg, d.cfg.max_ih)) * d.cfg.max_iw);
@@ -147,8 +147,8 @@ fn Wnnm(comptime BS: ?u32) type {
             dst: ZAPI.ZFrame(*vs.Frame),
 
             pub fn plane(self: *const Out, p: usize, num: []const f32, den: []const f32) void {
-                const w, const h, const stride = self.dst.getDimensions2(f32, p);
-                const out = self.dst.getWriteSlice2(f32, p);
+                const w, const h, const stride = self.dst.getDimensions(f32, p).tuple();
+                const out = self.dst.getWriteSlice(f32, p);
                 for (0..h) |y| {
                     filter.vagDivide(out[y * stride ..][0..w], num[y * w ..][0..w], den[y * w ..][0..w]);
                 }
@@ -188,7 +188,7 @@ fn Wnnm(comptime BS: ?u32) type {
                 fr.count += 1;
             }
 
-            const dst = fr.src[@intCast(n - lo)].newVideoFrame2(d.cfg.process);
+            const dst = fr.src[@intCast(n - lo)].newVideoFrameCopyPlanes(d.cfg.process);
             const bufs = acquireBufs(d) orelse return hz.frameOom(&zapi, filter_name, dst);
             const stages: Stages = .{ .d = d, .fr = &fr, .bufs = bufs };
             const out: Out = .{ .dst = dst };
@@ -230,7 +230,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
     const map_out = zapi.initZMap(out);
     d.node, d.vi = map_in.getNodeVi("clip").?;
 
-    if (!vapoursynth.vshelper.isConstantVideoFormat(d.vi) or d.vi.format.sampleType != .Float or d.vi.format.bitsPerSample != 32) {
+    if (!d.vi.isConstant() or d.vi.format.sampleType != .Float or d.vi.format.bitsPerSample != 32) {
         map_out.setError(filter_name ++ ": only constant format 32 bit float input supported.");
         zapi.freeNode(d.node);
         return;
@@ -255,15 +255,15 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
 
     const cfg = Config.init(.{
         .sigma = raw_sigma,
-        .block_size = map_in.getValue(i32, "block_size") orelse 8,
-        .block_step = if (map_in.getValue(i32, "block_step")) |v| v else null,
-        .group_size = map_in.getValue(i32, "group_size") orelse 8,
-        .bm_range = map_in.getValue(i32, "bm_range") orelse 7,
-        .radius = map_in.getValue(i32, "radius") orelse 0,
-        .ps_num = map_in.getValue(i32, "ps_num") orelse 2,
-        .ps_range = map_in.getValue(i32, "ps_range") orelse 4,
-        .residual = map_in.getBool("residual") orelse false,
-        .adaptive = map_in.getBool("adaptive_aggregation") orelse true,
+        .block_size = map_in.get(i32, "block_size") orelse 8,
+        .block_step = if (map_in.get(i32, "block_step")) |v| v else null,
+        .group_size = map_in.get(i32, "group_size") orelse 8,
+        .bm_range = map_in.get(i32, "bm_range") orelse 7,
+        .radius = map_in.get(i32, "radius") orelse 0,
+        .ps_num = map_in.get(i32, "ps_num") orelse 2,
+        .ps_range = map_in.get(i32, "ps_range") orelse 4,
+        .residual = map_in.get(bool, "residual") orelse false,
+        .adaptive = map_in.get(bool, "adaptive_aggregation") orelse true,
         .num_planes = num_planes,
         .plane_w = plane_w,
         .plane_h = plane_h,
@@ -281,7 +281,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
     d.ref_node = map_in.getNode("rclip");
     if (d.ref_node != null) {
         const ref_vi = zapi.getVideoInfo(d.ref_node);
-        if (!vapoursynth.vshelper.isSameVideoInfo(d.vi, ref_vi) or ref_vi.numFrames != d.vi.numFrames) {
+        if (!d.vi.isSame(ref_vi) or ref_vi.numFrames != d.vi.numFrames) {
             map_out.setError(filter_name ++ ": \"rclip\" must be of the same format, dimensions and number of frames as \"clip\".");
             zapi.freeNode(d.node);
             zapi.freeNode(d.ref_node);

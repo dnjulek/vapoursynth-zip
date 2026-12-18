@@ -39,15 +39,15 @@ fn Bilateral(comptime T: type, comptime join: bool) type {
                 const ref = if (join) zapi.initZFrame(d.node2, n) else src;
                 defer if (join) ref.deinit();
 
-                const dst = src.newVideoFrame2(d.k.planes);
+                const dst = src.newVideoFrameCopyPlanes(d.k.planes);
                 var plane: u32 = 0;
                 while (plane < d.vi.format.numPlanes) : (plane += 1) {
                     if (!(d.k.planes[plane])) continue;
 
-                    const srcp = src.getReadSlice2(T, plane);
-                    const refp = if (join) ref.getReadSlice2(T, plane) else srcp;
-                    const dstp = dst.getWriteSlice2(T, plane);
-                    const w, const h, const stride = src.getDimensions2(T, plane);
+                    const srcp = src.getReadSlice(T, plane);
+                    const refp = if (join) ref.getReadSlice(T, plane) else srcp;
+                    const dstp = dst.getWriteSlice(T, plane);
+                    const w, const h, const stride = src.getDimensions(T, plane).tuple();
                     filter.bilateral(T, srcp, refp, dstp, stride, w, h, plane, join, &d.k) catch {
                         dst.deinit();
                         zapi.setFilterError(filter_name ++ ": out of memory");
@@ -97,7 +97,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
     const m = map_in.numElements("sigmaS") orelse 0;
     while (i < 3) : (i += 1) {
         if (i < m) {
-            sigma_s[i] = map_in.getFloat2(f64, "sigmaS", i).?;
+            sigma_s[i] = map_in.getAt(f64, "sigmaS", i).?;
             hz.checkFinite(sigma_s[i], filter_name, "sigmaS", i, map_out) catch {
                 zapi.freeNode(d.node1);
                 return;

@@ -6,7 +6,6 @@ const vszip = @import("vszip.zig");
 const common = @import("common.zig");
 const vapoursynth = vszip.vapoursynth;
 const vs = vapoursynth.vapoursynth4;
-const vsh = vapoursynth.vshelper;
 const vsc = vapoursynth.vsconstants;
 const ZAPI = vapoursynth.ZAPI;
 
@@ -154,7 +153,7 @@ pub fn mapGetPlanes(in: ZAPI.ZMap(?*const vs.Map), out: ZAPI.ZMap(?*vs.Map), nod
 
     var i: u32 = 0;
     while (i < num_e) : (i += 1) {
-        const e = in.getValue2(i32, "planes", i).?;
+        const e = in.getAt(i32, "planes", i).?;
         if ((e < 0) or (e >= num_planes)) {
             err_msg = name ++ ": plane index out of range";
             return error.ValidationError;
@@ -192,7 +191,7 @@ pub fn compareNodes(out: ZAPI.ZMap(?*vs.Map), nodes: []const ?*vs.Node, len: Cli
         if (node == null) continue;
 
         const vi = zapi.getVideoInfo(node);
-        if (!vsh.isConstantVideoFormat(vi)) {
+        if (!vi.isConstant()) {
             err_msg = name ++ ": all input clips must have constant format.";
             return error.constant_format;
         }
@@ -262,7 +261,7 @@ pub fn getRange(node: *vs.Node, zapi: *const ZAPI) vsc.Range {
     if (frame) |f| {
         const props = zapi.getFramePropertiesRO(f);
         if (props) |p| {
-            const range = zapi.initZMap(p).getRange();
+            const range = zapi.initZMap(p).getReservedProp(.Range);
             if (range) |r| return r;
         }
     }
@@ -423,7 +422,7 @@ pub fn getArray(
     var i: u8 = 0;
     while (i < 3) : (i += 1) {
         if (i < len) {
-            const v: R = in.getValue2(R, key, i).?;
+            const v: R = in.getAt(R, key, i).?;
             try checkArg(R, v, min, max, filter_name, key, out);
             array[i] = if (R == T) v else @floatCast(v);
         } else if (i == 0) {
@@ -455,7 +454,7 @@ pub fn getFloat(
     errdefer for (nodes) |node| {
         if (node) |n| zapi.freeNode(n);
     };
-    const v: f64 = in.getValue(f64, key) orelse default;
+    const v: f64 = in.get(f64, key) orelse default;
     try checkArg(f64, v, min, max, filter_name, key, out);
     return @floatCast(v);
 }
@@ -476,20 +475,24 @@ pub const Maps = struct {
     pub fn getValue(self: *const Maps, comptime T: type, comptime key: [:0]const u8, default: T, min: T, max: T) !T {
         const is_int = @typeInfo(T) == .int;
         const T2 = if (is_int) i64 else f64;
-        const val: T2 = self.in.getValue(T2, key) orelse default;
+        const val: T2 = self.in.get(T2, key) orelse default;
         try checkFinite(val, self.name, key, null, self.out);
         if (val < min or val > max) {
-            self.out.setError2("{s}: parameter \"{s}={d}\" out of range [{d}..{d}].", .{ self.name, key, val, min, max });
+            self.out.setErrorFmt("{s}: parameter \"{s}={d}\" out of range [{d}..{d}].", .{ self.name, key, val, min, max });
             return error.ParameterOutOfRange;
         }
 
         return if (is_int) @intCast(val) else @floatCast(val);
     }
 
+    pub fn getBool(self: *const Maps, comptime key: [:0]const u8, default: bool) !bool {
+        return (try self.getValue(i64, key, @intFromBool(default), 0, 1)) != 0;
+    }
+
     pub fn getArray(self: *const Maps, comptime key: [:0]const u8, max_len: comptime_int, default: [3]f64, min: f64, max: f64) ![3]f64 {
         if (self.in.getFloatArray(key)) |a| {
             if (a.len > max_len) {
-                self.out.setError2("{s}: parameter \"{s}\" has too many elements (got {d}, max {d}).", .{ self.name, key, a.len, max_len });
+                self.out.setErrorFmt("{s}: parameter \"{s}\" has too many elements (got {d}, max {d}).", .{ self.name, key, a.len, max_len });
                 return error.ParameterOutOfRange;
             }
             var out: [3]f64 = undefined;
@@ -497,7 +500,7 @@ pub const Maps = struct {
                 const val = a[@min(i, a.len - 1)];
                 try checkFinite(val, self.name, key, @min(i, a.len - 1), self.out);
                 if (val < min or val > max) {
-                    self.out.setError2("{s}: parameter \"{s}[{d}]={d}\" out of range [{d}..{d}].", .{ self.name, key, i, val, min, max });
+                    self.out.setErrorFmt("{s}: parameter \"{s}[{d}]={d}\" out of range [{d}..{d}].", .{ self.name, key, i, val, min, max });
                     return error.ParameterOutOfRange;
                 }
 

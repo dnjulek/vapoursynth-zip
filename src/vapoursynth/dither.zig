@@ -8,7 +8,6 @@ const errdiff = @import("../filters/dither_errdiff.zig");
 const vapoursynth = vszip.vapoursynth;
 const vs = vapoursynth.vapoursynth4;
 const vsc = vapoursynth.vsconstants;
-const vsh = vapoursynth.vshelper;
 const ZAPI = vapoursynth.ZAPI;
 
 const allocator = std.heap.c_allocator;
@@ -28,7 +27,7 @@ const Data = struct {
 fn stampRange(dst: anytype, d: *const Data) void {
     if (d.stamp_range) |r| {
         const props = dst.getPropertiesRW();
-        props.setRange(r);
+        props.setReservedProp(.Range, r);
     }
 }
 
@@ -43,14 +42,14 @@ fn OrderedFilter(comptime T: type, comptime U: type, comptime mode: filter.Order
             } else if (activation_reason == .AllFramesReady) {
                 const src = zapi.initZFrame(d.node, n);
                 defer src.deinit();
-                const dst = src.newVideoFrame3(.{ .format = &d.vi_out.format });
+                const dst = src.newVideoFrame(.{ .format = &d.vi_out.format });
 
                 var plane: u32 = 0;
                 while (plane < d.num_planes) : (plane += 1) {
-                    const srcp = src.getReadSlice2(T, plane);
-                    const dstp = dst.getWriteSlice2(U, plane);
-                    const w, const h, const src_stride = src.getDimensions2(T, plane);
-                    _, _, const dst_stride = dst.getDimensions2(U, plane);
+                    const srcp = src.getReadSlice(T, plane);
+                    const dstp = dst.getWriteSlice(U, plane);
+                    const w, const h, const src_stride = src.getDimensions(T, plane).tuple();
+                    const dst_stride = dst.getStride(U, plane);
 
                     filter.Ordered(T, U, mode).processPlane(srcp, dstp, w, h, src_stride, dst_stride, d.cfg.sc[plane], d.cfg.peak_out, plane, d.cfg.bits_in, d.cfg.bits_out, d.cfg.int_kernel[plane]);
                 }
@@ -75,17 +74,17 @@ fn ErrdiffFilter(comptime T: type, comptime U: type, comptime mode: errdiff.Fmtc
             } else if (activation_reason == .AllFramesReady) {
                 const src = zapi.initZFrame(d.node, n);
                 defer src.deinit();
-                const dst = src.newVideoFrame3(.{ .format = &d.vi_out.format });
+                const dst = src.newVideoFrame(.{ .format = &d.vi_out.format });
 
                 const err_buf = errdiff.ErrorBuffer.init(d.cfg.err_buf_len) catch return hz.frameOom(&zapi, filter_name, dst);
                 defer err_buf.deinit();
 
                 var plane: u32 = 0;
                 while (plane < d.num_planes) : (plane += 1) {
-                    const srcp = src.getReadSlice2(T, plane);
-                    const dstp = dst.getWriteSlice2(U, plane);
-                    const w, const h, const src_stride = src.getDimensions2(T, plane);
-                    _, _, const dst_stride = dst.getDimensions2(U, plane);
+                    const srcp = src.getReadSlice(T, plane);
+                    const dstp = dst.getWriteSlice(U, plane);
+                    const w, const h, const src_stride = src.getDimensions(T, plane).tuple();
+                    const dst_stride = dst.getStride(U, plane);
                     err_buf.clear();
 
                     if (@typeInfo(T) == .int and d.cfg.int_kernel[plane]) {
@@ -116,7 +115,7 @@ fn ZimgErrdiffFilter(comptime T: type, comptime U: type) type {
             } else if (activation_reason == .AllFramesReady) {
                 const src = zapi.initZFrame(d.node, n);
                 defer src.deinit();
-                const dst = src.newVideoFrame3(.{ .format = &d.vi_out.format });
+                const dst = src.newVideoFrame(.{ .format = &d.vi_out.format });
 
                 const error_top = allocator.alloc(f32, d.cfg.err_buf_len) catch unreachable;
                 defer allocator.free(error_top);
@@ -125,10 +124,10 @@ fn ZimgErrdiffFilter(comptime T: type, comptime U: type) type {
 
                 var plane: u32 = 0;
                 while (plane < d.num_planes) : (plane += 1) {
-                    const srcp = src.getReadSlice2(T, plane);
-                    const dstp = dst.getWriteSlice2(U, plane);
-                    const w, const h, const src_stride = src.getDimensions2(T, plane);
-                    _, _, const dst_stride = dst.getDimensions2(U, plane);
+                    const srcp = src.getReadSlice(T, plane);
+                    const dstp = dst.getWriteSlice(U, plane);
+                    const w, const h, const src_stride = src.getDimensions(T, plane).tuple();
+                    const dst_stride = dst.getStride(U, plane);
 
                     errdiff.Zimg(T, U).processPlane(srcp, dstp, w, h, src_stride, dst_stride, d.cfg.sc[plane].scale, d.cfg.sc[plane].offset, d.cfg.peak_out, error_top, error_cur);
                 }
@@ -153,14 +152,14 @@ fn MulAddUpFilter(comptime T: type, comptime U: type) type {
             } else if (activation_reason == .AllFramesReady) {
                 const src = zapi.initZFrame(d.node, n);
                 defer src.deinit();
-                const dst = src.newVideoFrame3(.{ .format = &d.vi_out.format });
+                const dst = src.newVideoFrame(.{ .format = &d.vi_out.format });
 
                 var plane: u32 = 0;
                 while (plane < d.num_planes) : (plane += 1) {
-                    const srcp = src.getReadSlice2(T, plane);
-                    const dstp = dst.getWriteSlice2(U, plane);
-                    const w, const h, const src_stride = src.getDimensions2(T, plane);
-                    _, _, const dst_stride = dst.getDimensions2(U, plane);
+                    const srcp = src.getReadSlice(T, plane);
+                    const dstp = dst.getWriteSlice(U, plane);
+                    const w, const h, const src_stride = src.getDimensions(T, plane).tuple();
+                    const dst_stride = dst.getStride(U, plane);
 
                     filter.MulAddUp(T, U).processPlane(srcp, dstp, w, h, src_stride, dst_stride, d.cfg.gain_up, d.cfg.add_up[plane]);
                 }
@@ -185,14 +184,14 @@ fn ConvertFilter(comptime T: type, comptime U: type) type {
             } else if (activation_reason == .AllFramesReady) {
                 const src = zapi.initZFrame(d.node, n);
                 defer src.deinit();
-                const dst = src.newVideoFrame3(.{ .format = &d.vi_out.format });
+                const dst = src.newVideoFrame(.{ .format = &d.vi_out.format });
 
                 var plane: u32 = 0;
                 while (plane < d.num_planes) : (plane += 1) {
-                    const srcp = src.getReadSlice2(T, plane);
-                    const dstp = dst.getWriteSlice2(U, plane);
-                    const w, const h, const src_stride = src.getDimensions2(T, plane);
-                    _, _, const dst_stride = dst.getDimensions2(U, plane);
+                    const srcp = src.getReadSlice(T, plane);
+                    const dstp = dst.getWriteSlice(U, plane);
+                    const w, const h, const src_stride = src.getDimensions(T, plane).tuple();
+                    const dst_stride = dst.getStride(U, plane);
 
                     filter.Convert(T, U).processPlane(srcp, dstp, w, h, src_stride, dst_stride, d.cfg.sc[plane]);
                 }
@@ -280,7 +279,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
 
     d.node, const vi = map_in.getNodeVi("clip").?;
 
-    if (!vsh.isConstantVideoFormat(vi)) {
+    if (!vi.isConstant()) {
         map_out.setError(filter_name ++ ": clip must have a constant format and dimensions.");
         zapi.freeNode(d.node);
         return;
@@ -288,9 +287,9 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
 
     const dt_in = hz.DataType.select(map_out, d.node, vi, filter_name, false) catch return;
 
-    const bitdepth = map_in.getInt(i32, "bitdepth").?;
+    const bitdepth = map_in.get(i32, "bitdepth").?;
     const dst_float_default = bitdepth == 32;
-    const dst_float = map_in.getBool("sample_type") orelse dst_float_default;
+    const dst_float = map_in.get(bool, "sample_type") orelse dst_float_default;
 
     const bits_ok = if (dst_float) (bitdepth == 16 or bitdepth == 32) else (bitdepth >= 8 and bitdepth <= 16);
     if (!bits_ok) {
@@ -299,7 +298,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
         return;
     }
 
-    const imode = map_in.getInt(i32, "dither_type") orelse @backingInt(Mode.zimg_random);
+    const imode = map_in.get(i32, "dither_type") orelse @backingInt(Mode.zimg_random);
     if (imode < 0 or imode > @backingInt(Mode.fmtc_quasirnd)) {
         map_out.setError(filter_name ++ ": dither_type must be 0-11.");
         zapi.freeNode(d.node);
@@ -326,8 +325,8 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
     }
 
     const dt_out = hz.DataType.select(map_out, d.node, &d.vi_out, filter_name, false) catch return;
-    const fulls_opt = map_in.getBool("fulls");
-    const fulld_opt = map_in.getBool("fulld");
+    const fulls_opt = map_in.get(bool, "fulls");
+    const fulld_opt = map_in.get(bool, "fulld");
     const range_default = vi.format.colorFamily == .RGB;
     const fulls = fulls_opt orelse range_default;
     const fulld = fulld_opt orelse fulls;

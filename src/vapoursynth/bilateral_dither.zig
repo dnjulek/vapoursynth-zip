@@ -3,7 +3,6 @@ const vszip = @import("../vszip.zig");
 
 const vapoursynth = vszip.vapoursynth;
 const vs = vapoursynth.vapoursynth4;
-const vsh = vapoursynth.vshelper;
 const ZAPI = vapoursynth.ZAPI;
 
 const filter = @import("../filters/bilateral_dither.zig");
@@ -45,17 +44,17 @@ fn GetFrame(comptime T: type) type {
                 defer src.deinit();
                 const ref = if (d.ref) |refn| zapi.initZFrame(refn, n) else null;
                 defer if (ref) |r| r.deinit();
-                const dst = src.newVideoFrame2(d.planes);
+                const dst = src.newVideoFrameCopyPlanes(d.planes);
 
                 var plane: u32 = 0;
                 while (plane < d.num_planes) : (plane += 1) {
                     if (!d.planes[plane]) continue;
                     const w = src.getWidth(plane);
                     const h = src.getHeight(plane);
-                    const stride = src.getStride2(T, plane);
-                    const srcp = src.getReadSlice2(T, plane);
-                    const refp: ?[]const T = if (ref) |r| r.getReadSlice2(T, plane) else null;
-                    const dstp = dst.getWriteSlice2(T, plane);
+                    const stride = src.getStride(T, plane);
+                    const srcp = src.getReadSlice(T, plane);
+                    const refp: ?[]const T = if (ref) |r| r.getReadSlice(T, plane) else null;
+                    const dstp = dst.getWriteSlice(T, plane);
 
                     filter.processPlane(
                         T,
@@ -102,7 +101,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
     d.ref = null;
     const fmt = d.vi.format;
 
-    if (!vsh.isConstantVideoFormat(d.vi)) {
+    if (!d.vi.isConstant()) {
         zout.setError(filter_name ++ ": only constant format input supported");
         zapi.freeNode(d.node);
         return;
@@ -169,7 +168,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
 
     d.ref = zin.getNode("ref");
     if (d.ref) |refn| {
-        if (!vsh.isSameVideoInfo(zapi.getVideoInfo(refn), d.vi)) {
+        if (!zapi.getVideoInfo(refn).isSame(d.vi)) {
             zout.setError(filter_name ++ ": \"ref\" must have the same format and dimensions as \"clip\"");
             d.cfg.deinit();
             zapi.freeNode(d.node);

@@ -39,16 +39,16 @@ fn LimitFilter(comptime T: type, comptime refb: bool) type {
                 const src = zapi.initZFrame(d.src, n);
                 const flt = zapi.initZFrame(d.flt, n);
                 const ref = if (refb) zapi.initZFrame(d.ref, n);
-                const dst = flt.newVideoFrame2(d.planes);
+                const dst = flt.newVideoFrameCopyPlanes(d.planes);
 
                 var plane: u32 = 0;
                 while (plane < d.vi.format.numPlanes) : (plane += 1) {
                     if (!(d.planes[plane])) continue;
 
-                    const fltp = flt.getReadSlice2(T, plane);
-                    const srcp = src.getReadSlice2(T, plane);
-                    const refp = if (refb) ref.getReadSlice2(T, plane) else srcp;
-                    const dstp = dst.getWriteSlice2(T, plane);
+                    const fltp = flt.getReadSlice(T, plane);
+                    const srcp = src.getReadSlice(T, plane);
+                    const refp = if (refb) ref.getReadSlice(T, plane) else srcp;
+                    const dstp = dst.getWriteSlice(T, plane);
 
                     filter.process(
                         T,

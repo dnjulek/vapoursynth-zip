@@ -30,15 +30,15 @@ fn Compress(comptime codec: Codec) type {
             } else if (ar == .AllFramesReady) {
                 const src = zapi.initZFrame(d.node, n);
                 defer src.deinit();
-                const dst = src.newVideoFrame2(d.process);
+                const dst = src.newVideoFrameCopyPlanes(d.process);
 
                 var plane: usize = 0;
                 while (plane < d.vi.format.numPlanes) : (plane += 1) {
                     if (!d.process[plane]) continue;
 
-                    const srcp = src.getReadSlice(plane);
-                    const dstp = dst.getWriteSlice(plane);
-                    const w, const h, const stride = src.getDimensions(plane);
+                    const srcp = src.getReadSlice(u8, plane);
+                    const dstp = dst.getWriteSlice(u8, plane);
+                    const w, const h, const stride = src.getDimensions(u8, plane).tuple();
                     filter.processPlane(codec, srcp, dstp, w, h, stride, &d.qt, plane != 0);
                 }
 
@@ -75,7 +75,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
         return;
     }
 
-    const codec_i = map_in.getValue(i32, "codec") orelse 0;
+    const codec_i = map_in.get(i32, "codec") orelse 0;
     if (codec_i < 0 or codec_i > 1) {
         map_out.setError(filter_name ++ ": codec must be 0 (mpeg2) or 1 (jpeg).");
         zapi.freeNode(d.node);
@@ -85,13 +85,13 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
 
     switch (codec) {
         .mpeg2 => {
-            const qscale = map_in.getValue(i32, "qscale") orelse 8;
+            const qscale = map_in.get(i32, "qscale") orelse 8;
             if (qscale < 1 or qscale > 31) {
                 map_out.setError(filter_name ++ ": qscale must be between 1 and 31.");
                 zapi.freeNode(d.node);
                 return;
             }
-            const dc_prec = map_in.getValue(i32, "dc_prec") orelse 0;
+            const dc_prec = map_in.get(i32, "dc_prec") orelse 0;
             if (dc_prec < 0 or dc_prec > 3) {
                 map_out.setError(filter_name ++ ": dc_prec must be between 0 and 3.");
                 zapi.freeNode(d.node);
@@ -100,7 +100,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
             d.qt.buildMpeg2(qscale, @intCast(dc_prec));
         },
         .jpeg => {
-            const quality = map_in.getValue(i32, "quality") orelse 50;
+            const quality = map_in.get(i32, "quality") orelse 50;
             if (quality < 1 or quality > 100) {
                 map_out.setError(filter_name ++ ": quality must be between 1 and 100.");
                 zapi.freeNode(d.node);
@@ -110,7 +110,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
         },
     }
 
-    const chroma = map_in.getBool("chroma") orelse true;
+    const chroma = map_in.get(bool, "chroma") orelse true;
     d.process = .{ true, chroma, chroma };
 
     const data = allocator.create(Data) catch unreachable;

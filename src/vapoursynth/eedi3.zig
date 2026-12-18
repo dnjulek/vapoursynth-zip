@@ -52,13 +52,13 @@ fn Filter(comptime T: type) type {
                 defer if (mcp) |m| m.deinit();
 
                 const dst = if (d.k.horizontal)
-                    src.newVideoFrame3(.{ .width = d.vi.width })
+                    src.newVideoFrame(.{ .width = d.vi.width })
                 else
-                    src.newVideoFrame3(.{ .height = d.vi.height });
+                    src.newVideoFrame(.{ .height = d.vi.height });
                 const dst_props = dst.getPropertiesRW();
 
                 var field: u8 = d.k.field & 1;
-                switch (dst_props.getFieldBased() orelse .PROGRESSIVE) {
+                switch (dst_props.getReservedProp(.FieldBased) orelse .PROGRESSIVE) {
                     .BOTTOM => field = 0,
                     .TOP => field = 1,
                     else => {},
@@ -68,7 +68,7 @@ fn Filter(comptime T: type) type {
                 // Size the per-thread scratch off plane 0. The internal pipeline is
                 // vertical, so the horizontal path sizes its line buffers off the source
                 // HEIGHT (the transposed line length) and requests the srcT/dstT frames.
-                const p0_w: u32, const p0_h: u32, const p0_stride: u32 = src.getDimensions2(T, 0);
+                const p0_w: u32, const p0_h: u32, const p0_stride: u32 = src.getDimensions(T, 0).tuple();
                 var alloc_w: u32 = undefined;
                 var alloc_stride: u32 = undefined;
                 var alloc_n_interp: u32 = undefined;
@@ -102,18 +102,18 @@ fn Filter(comptime T: type) type {
 
                 var plane: u32 = 0;
                 while (plane < d.vi.format.numPlanes) : (plane += 1) {
-                    const srcp: []const T = src.getReadSlice2(T, plane);
-                    const dstp: []T = dst.getWriteSlice2(T, plane);
-                    const scpp: ?[]const T = if (scp) |s| s.getReadSlice2(T, plane) else null;
+                    const srcp: []const T = src.getReadSlice(T, plane);
+                    const dstp: []T = dst.getWriteSlice(T, plane);
+                    const scpp: ?[]const T = if (scp) |s| s.getReadSlice(T, plane) else null;
                     // mclip is always a single Gray plane (see createImpl); the same mask
                     // drives every processed plane.
-                    const maskp: ?[]const u8 = if (mcp) |m| m.getReadSlice2(u8, 0) else null;
-                    const mask_stride: u32 = if (mcp) |m| m.getStride2(u8, 0) else 0;
+                    const maskp: ?[]const u8 = if (mcp) |m| m.getReadSlice(u8, 0) else null;
+                    const mask_stride: u32 = if (mcp) |m| m.getStride(u8, 0) else 0;
 
                     if (d.k.horizontal) {
-                        const src_w: u32, const src_h: u32, const src_stride: u32 = src.getDimensions2(T, plane);
+                        const src_w: u32, const src_h: u32, const src_stride: u32 = src.getDimensions(T, plane).tuple();
                         const dst_w: u32 = dst.getWidth(plane);
-                        const dst_stride: u32 = dst.getStride2(T, plane);
+                        const dst_stride: u32 = dst.getStride(T, plane);
                         const Lstride: u32 = std.mem.alignForward(u32, src_h, n_vec);
 
                         // The only strided work: bring src (and mclip/sclip) into
@@ -130,7 +130,7 @@ fn Filter(comptime T: type) type {
 
                         const scpT: ?[]const T = if (d.k.vcheck > 0) (if (scpp) |sp| blk: {
                             const scpT_buf: []T = @alignCast(std.mem.bytesAsSlice(T, scratch.scpT));
-                            const scp_stride: u32 = scp.?.getStride2(T, plane);
+                            const scp_stride: u32 = scp.?.getStride(T, plane);
                             transposeAny(T, scpT_buf, Lstride, sp, scp_stride, dst_w, src_h);
                             break :blk scpT_buf;
                         } else null) else null;
@@ -139,21 +139,21 @@ fn Filter(comptime T: type) type {
 
                         transposeAny(T, dstp, dst_stride, dstT, Lstride, src_h, dst_w);
                     } else {
-                        const w: u32, const src_h: u32, const stride: u32 = src.getDimensions2(T, plane);
+                        const w: u32, const src_h: u32, const stride: u32 = src.getDimensions(T, plane).tuple();
                         const dst_h: u32 = dst.getHeight(plane);
                         processPlane(T, &d.k, scratch, srcp, dstp, scpp, maskp, mask_stride, field, w, stride, src_h, dst_h);
                     }
                 }
 
-                dst_props.setFieldBased(.PROGRESSIVE);
+                dst_props.setReservedProp(.FieldBased, .PROGRESSIVE);
 
                 if (d.k.field > 1) {
-                    var duration_num = dst_props.getDurationNum();
-                    var duration_den = dst_props.getDurationDen();
+                    var duration_num = dst_props.getReservedProp(.DurationNum);
+                    var duration_den = dst_props.getReservedProp(.DurationDen);
                     if (duration_num != null and duration_den != null) {
                         vsh.muldivRational(&duration_num.?, &duration_den.?, 1, 2);
-                        dst_props.setDurationNum(duration_num.?);
-                        dst_props.setDurationDen(duration_den.?);
+                        dst_props.setReservedProp(.DurationNum, duration_num.?);
+                        dst_props.setReservedProp(.DurationDen, duration_den.?);
                     }
                 }
 
@@ -203,7 +203,7 @@ fn createImpl(comptime horizontal: bool, comptime filter_name: [:0]const u8, in:
     d.node, const vi_in = map_in.getNodeVi("clip").?;
     d.vi = vi_in.*;
 
-    const vcheck = map_in.getValue(i32, "vcheck") orelse 2;
+    const vcheck = map_in.get(i32, "vcheck") orelse 2;
     d.sclip = if (vcheck > 0) map_in.getNode("sclip") else null;
     d.mclip = map_in.getNode("mclip");
 
@@ -221,9 +221,9 @@ fn createImpl(comptime horizontal: bool, comptime filter_name: [:0]const u8, in:
         return;
     }
 
-    const field = map_in.getValue(i32, "field") orelse 0;
-    const mdis = map_in.getValue(i32, "mdis") orelse 20;
-    const nrad = map_in.getValue(i32, "nrad") orelse 2;
+    const field = map_in.get(i32, "field") orelse 0;
+    const mdis = map_in.get(i32, "mdis") orelse 20;
+    const nrad = map_in.get(i32, "nrad") orelse 2;
 
     // Finite only here (nodes are freed by the defer above); the specific
     // ranges below keep their own messages.
@@ -232,8 +232,8 @@ fn createImpl(comptime horizontal: bool, comptime filter_name: [:0]const u8, in:
     const beta = hz.getFloat(f32, 0.25, -fmax, fmax, "beta", filter_name, map_in, map_out, &.{}, &zapi) catch return;
     const gamma = hz.getFloat(f32, 20.0, -fmax, fmax, "gamma", filter_name, map_in, map_out, &.{}, &zapi) catch return;
 
-    const dh = map_in.getBool("dh") orelse false;
-    const hp = map_in.getBool("hp") orelse false;
+    const dh = map_in.get(bool, "dh") orelse false;
+    const hp = map_in.get(bool, "hp") orelse false;
     const vthresh0 = hz.getFloat(f32, 32.0, -fmax, fmax, "vthresh0", filter_name, map_in, map_out, &.{}, &zapi) catch return;
     const vthresh1 = hz.getFloat(f32, 64.0, -fmax, fmax, "vthresh1", filter_name, map_in, map_out, &.{}, &zapi) catch return;
     const vthresh2 = hz.getFloat(f32, 4.0, -fmax, fmax, "vthresh2", filter_name, map_in, map_out, &.{}, &zapi) catch return;
@@ -282,7 +282,7 @@ fn createImpl(comptime horizontal: bool, comptime filter_name: [:0]const u8, in:
             defer args.free();
             _ = args.consumeNode("clip", d.mclip, .Replace);
             d.mclip = null; // ownership of the node ref transferred to `args`
-            args.setRange(.FULL);
+            args.setReservedProp(.Range, .FULL);
             var ret = args.invoke(zapi.getPluginByID2(.Std), "SetFrameProps");
 
             args.clear();
@@ -316,7 +316,7 @@ fn createImpl(comptime horizontal: bool, comptime filter_name: [:0]const u8, in:
     }
 
     if (vcheck > 0 and d.sclip != null) {
-        if (!vsh.isSameVideoInfo(zapi.getVideoInfo(d.sclip), &d.vi)) {
+        if (!zapi.getVideoInfo(d.sclip).isSame(&d.vi)) {
             map_out.setError(filter_name ++ ": sclip's format and dimensions don't match.");
             return;
         }

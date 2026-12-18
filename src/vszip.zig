@@ -50,10 +50,11 @@ const modules = .{
 };
 
 export fn VapourSynthPluginInit2(plugin: *vs.Plugin, vspapi: *const vs.PLUGINAPI) void {
-    ZAPI.Plugin.config("com.julek.vszip", "vszip", "VapourSynth Zig Image Process", zon.version, plugin, vspapi);
+    const reg = ZAPI.Plugin(.v4_1).init(plugin, vspapi);
+    reg.config("com.julek.vszip", "vszip", "VapourSynth Zig Image Process", zon.version);
     inline for (modules) |m| {
         if (comptime enabled(m.filter_name)) {
-            ZAPI.Plugin.function(m.filter_name, m.params, "clip:vnode;", m.create, plugin, vspapi);
+            reg.function(m.filter_name, m.params, "clip:vnode;", m.create);
         }
     }
 }

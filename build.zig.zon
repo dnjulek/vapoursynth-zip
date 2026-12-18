@@ -15,8 +15,8 @@
 
         .vapoursynth = .{
             // zig fetch --save git+https://github.com/dnjulek/vapoursynth-zig.git
-            .url = "git+https://github.com/dnjulek/vapoursynth-zig.git#07137c2f5e336b9cedd9afd74af889ae2cff09d9",
-            .hash = "vapoursynth-4.0.0-jLYMQ3PmAgAVuS7eVi3E1g8dbA165g8YgSbFKguenIyS",
+            .url = "git+https://github.com/dnjulek/vapoursynth-zig.git#2320cc01b6e20df4cc060ec136ee2d357e2be414",
+            .hash = "vapoursynth-5.0.0-jLYMQ5-sAwAik9QdyapululCUPjFk9SDUL3ZPHIHanp4",
         },
 
         .zigimg = .{

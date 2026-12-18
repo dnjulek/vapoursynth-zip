@@ -7,7 +7,6 @@ const vszip = @import("../vszip.zig");
 
 const vapoursynth = vszip.vapoursynth;
 const vs = vapoursynth.vapoursynth4;
-const vsh = vapoursynth.vshelper;
 const ZAPI = vapoursynth.ZAPI;
 
 const allocator = std.heap.c_allocator;
@@ -55,7 +54,7 @@ fn Filter(comptime T: type) type {
                 const src = zapi.initZFrame(d.node, n);
                 defer src.deinit();
 
-                const dst = src.newVideoFrame2(d.planes);
+                const dst = src.newVideoFrameCopyPlanes(d.planes);
                 const proc = if (T == f32) core_float.MosquitoNRFloat.process else core.MosquitoNR(T).process;
 
                 var arena = blk: {
@@ -74,9 +73,9 @@ fn Filter(comptime T: type) type {
                 while (plane < d.num_planes) : (plane += 1) {
                     if (!d.planes[plane]) continue;
 
-                    const w, const h, const stride = src.getDimensions2(T, plane);
-                    const srcp = src.getReadSlice2(T, plane).ptr;
-                    const dstp = dst.getWriteSlice2(T, plane).ptr;
+                    const w, const h, const stride = src.getDimensions(T, plane).tuple();
+                    const srcp = src.getReadSlice(T, plane).ptr;
+                    const dstp = dst.getWriteSlice(T, plane).ptr;
 
                     proc(
                         dstp,
@@ -124,7 +123,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, c: ?*vs.Core, v
     const fmt = d.vi.format;
     const ok_int = fmt.sampleType == .Integer and fmt.bitsPerSample >= 8 and fmt.bitsPerSample <= 16;
     const ok_float = fmt.sampleType == .Float and fmt.bitsPerSample == 32;
-    if (!vsh.isConstantVideoFormat(d.vi) or !(ok_int or ok_float)) {
+    if (!d.vi.isConstant() or !(ok_int or ok_float)) {
         map_out.setError(filter_name ++ ": only constant-format 8..16 bit integer or 32 bit float input is supported.");
         zapi.freeNode(d.node);
         return;

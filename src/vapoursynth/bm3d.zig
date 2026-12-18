@@ -71,7 +71,7 @@ fn Spatial(comptime final: bool, comptime name: []const u8) type {
             defer src.deinit();
             const ref = if (final) zapi.initZFrame(d.ref_node, n) else src;
             defer if (final) ref.deinit();
-            const dst = src.newVideoFrame2(d.process);
+            const dst = src.newVideoFrameCopyPlanes(d.process);
 
             const sc = acquireScratch(d) orelse return hz.frameOom(&zapi, name, dst);
             for (d.entries[0..d.n_entries], 0..) |*e, ei| {
@@ -81,11 +81,11 @@ fn Spatial(comptime final: bool, comptime name: []const u8) type {
                 var sink: filter.DivideSink = .{ .dst = @splat(null), .stride = @splat(0) };
                 for (0..e.p.n_planes) |i| {
                     const pl = e.planes[i];
-                    srcs[i] = .{ .data = src.getReadSlice2(f32, pl).ptr, .stride = src.getStride2(f32, pl) };
-                    if (final) refs[i] = .{ .data = ref.getReadSlice2(f32, pl).ptr, .stride = ref.getStride2(f32, pl) };
+                    srcs[i] = .{ .data = src.getReadSlice(f32, pl).ptr, .stride = src.getStride(f32, pl) };
+                    if (final) refs[i] = .{ .data = ref.getReadSlice(f32, pl).ptr, .stride = ref.getStride(f32, pl) };
                     if (e.p.process[i]) {
-                        sink.dst[i] = dst.getWriteSlice2(f32, pl).ptr;
-                        sink.stride[i] = dst.getStride2(f32, pl);
+                        sink.dst[i] = dst.getWriteSlice(f32, pl).ptr;
+                        sink.stride[i] = dst.getStride(f32, pl);
                     }
                 }
                 filter.stage(final, &e.p, srcs[0..e.p.n_planes], refs[0..e.p.n_planes], ring, &sink);
@@ -94,7 +94,6 @@ fn Spatial(comptime final: bool, comptime name: []const u8) type {
         }
     };
 }
-
 
 const max_span = 4 * filter.max_radius + 1;
 
@@ -130,10 +129,10 @@ fn Temporal(comptime final: bool, comptime name: []const u8) type {
                             const f = bc.clampFrame(m, @as(i64, @intCast(z)) - r, d.vi.numFrames);
                             const k: usize = @intCast(f - self.fr.lo);
                             const sf = self.fr.src[k];
-                            srcs[i * tw + z] = .{ .data = sf.getReadSlice2(f32, pl).ptr, .stride = sf.getStride2(f32, pl) };
+                            srcs[i * tw + z] = .{ .data = sf.getReadSlice(f32, pl).ptr, .stride = sf.getStride(f32, pl) };
                             if (final) {
                                 const rf = self.fr.ref[k];
-                                refs[i * tw + z] = .{ .data = rf.getReadSlice2(f32, pl).ptr, .stride = rf.getStride2(f32, pl) };
+                                refs[i * tw + z] = .{ .data = rf.getReadSlice(f32, pl).ptr, .stride = rf.getStride(f32, pl) };
                             }
                         }
                     }
@@ -158,8 +157,8 @@ fn Temporal(comptime final: bool, comptime name: []const u8) type {
             dst: ZAPI.ZFrame(*vs.Frame),
 
             pub fn plane(self: *const Out, p: usize, num: []const f32, den: []const f32) void {
-                const w, const h, const stride = self.dst.getDimensions2(f32, p);
-                const out = self.dst.getWriteSlice2(f32, p);
+                const w, const h, const stride = self.dst.getDimensions(f32, p).tuple();
+                const out = self.dst.getWriteSlice(f32, p);
                 for (0..h) |y| {
                     filter.divideRow(out[y * stride ..][0..w], num[y * w ..][0..w], den[y * w ..][0..w]);
                 }
@@ -194,7 +193,7 @@ fn Temporal(comptime final: bool, comptime name: []const u8) type {
                 fr.count += 1;
             }
 
-            const dst = fr.src[@intCast(n - lo)].newVideoFrame2(d.process);
+            const dst = fr.src[@intCast(n - lo)].newVideoFrameCopyPlanes(d.process);
             const sc = acquireScratch(d) orelse return hz.frameOom(&zapi, name, dst);
             const stages: Stages = .{ .d = d, .fr = &fr, .sc = sc };
             const out: Out = .{ .dst = dst };
@@ -221,7 +220,7 @@ fn bm3dFree(instance_data: ?*anyopaque, core: ?*vs.Core, vsapi: ?*const vs.API) 
 fn perPlaneInt(map_in: anytype, comptime key: [:0]const u8, base: i64) [3]i64 {
     var v: [3]i64 = undefined;
     for (0..3) |i| {
-        v[i] = map_in.getValue2(i64, key, i) orelse if (i == 0) base else v[i - 1];
+        v[i] = map_in.getAt(i64, key, i) orelse if (i == 0) base else v[i - 1];
     }
     return v;
 }
@@ -229,7 +228,7 @@ fn perPlaneInt(map_in: anytype, comptime key: [:0]const u8, base: i64) [3]i64 {
 fn perPlaneStr(comptime T: type, map_in: anytype, comptime key: [:0]const u8, base: T) ?[3]T {
     var v: [3]T = undefined;
     for (0..3) |i| {
-        if (map_in.getData(key, @intCast(i))) |s| {
+        if (map_in.getData(key, i)) |s| {
             v[i] = T.parse(s) orelse return null;
         } else v[i] = if (i == 0) base else v[i - 1];
     }
@@ -257,7 +256,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
     }.f;
 
     const fmt = d.vi.format;
-    if (!vapoursynth.vshelper.isConstantVideoFormat(d.vi) or fmt.sampleType != .Float or fmt.bitsPerSample != 32) {
+    if (!d.vi.isConstant() or fmt.sampleType != .Float or fmt.bitsPerSample != 32) {
         return fail(map_out, "only constant format 32 bit float input supported.");
     }
     if (d.vi.width < 64 or d.vi.height < 64) return fail(map_out, "clip must be at least 64x64.");
@@ -278,7 +277,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
     hz.checkArrayLen(map_in, "sigma", 3, name, map_out) catch return;
     var sigma: [3]f32 = undefined;
     for (0..3) |i| {
-        if (map_in.getValue2(f64, "sigma", i)) |sv| {
+        if (map_in.getAt(f64, "sigma", i)) |sv| {
             hz.checkFinite(sv, name, "sigma", i, map_out) catch return;
             if (!(sv >= 0)) return fail(map_out, "\"sigma\" must be non-negative.");
             if (sv > math.floatMax(f32)) return fail(map_out, "\"sigma\" is too large.");
@@ -303,12 +302,12 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
     for (ps_num) |v| if (v <= 0 or v > 8) return fail(map_out, "\"ps_num\" must be in range [1, 8].");
     for (ps_range) |v| if (v <= 0 or v > 1 << 20) return fail(map_out, "\"ps_range\" must be positive.");
 
-    const radius = map_in.getValue(i64, "radius") orelse 0;
+    const radius = map_in.get(i64, "radius") orelse 0;
     if (radius < 0) return fail(map_out, "\"radius\" must be non-negative.");
     if (radius > filter.max_radius) return fail(map_out, "\"radius\" must be <= 16.");
     d.radius = @intCast(radius);
 
-    const chroma = (map_in.getValue(i64, "chroma") orelse 0) != 0;
+    const chroma = map_in.get(bool, "chroma") orelse false;
     if (chroma and (fmt.colorFamily != .YUV or fmt.subSamplingW != 0 or fmt.subSamplingH != 0)) {
         return fail(map_out, "clip format must be YUV444 when \"chroma\" is true.");
     }

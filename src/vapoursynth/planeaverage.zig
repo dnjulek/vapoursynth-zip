@@ -49,12 +49,12 @@ fn PlaneAverage(comptime T: type, comptime refb: bool) type {
                 while (plane < d.vi.format.numPlanes) : (plane += 1) {
                     if (!(d.planes[plane])) continue;
 
-                    const srcp = src.getReadSlice2(T, plane);
-                    const w, const h, const stride = src.getDimensions2(T, plane);
+                    const srcp = src.getReadSlice(T, plane);
+                    const w, const h, const stride = src.getDimensions(T, plane).tuple();
                     var avg: f64 = undefined;
 
                     if (refb) {
-                        const refp = ref.getReadSlice2(T, plane);
+                        const refp = ref.getReadSlice(T, plane);
                         const stats = filter.averageRef(T, srcp, refp, stride, w, h, d.exclude, d.peak);
                         props.setFloat(d.prop.d, stats.diff, .Append);
                         avg = stats.avg;

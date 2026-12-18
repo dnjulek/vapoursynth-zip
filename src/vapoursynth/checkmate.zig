@@ -42,14 +42,14 @@ fn Checkmate(comptime use_tthr2: bool) type {
                 const src_n1 = zapi.initZFrame(d.node, common.clampFrame(n, 1, d.vi.numFrames));
                 const src_p2 = if (use_tthr2) zapi.initZFrame(d.node, @max(0, n - 2));
                 const src_n2 = if (use_tthr2) zapi.initZFrame(d.node, common.clampFrame(n, 2, d.vi.numFrames));
-                const dst = src.newVideoFrame();
+                const dst = src.newVideoFrame(.{});
 
                 var plane: u32 = 0;
                 while (plane < d.vi.format.numPlanes) : (plane += 1) {
-                    const srcp_p2 = if (use_tthr2) src_p2.getReadSlice(plane);
-                    const srcp_n2 = if (use_tthr2) src_n2.getReadSlice(plane);
-                    const w, const h, const stride = src.getDimensions(plane);
-                    filter.processPlane(use_tthr2, dst.getWriteSlice(plane), srcp_p2, src_p1.getReadSlice(plane), src.getReadSlice(plane), src_n1.getReadSlice(plane), srcp_n2, stride, w, h, d.p);
+                    const srcp_p2 = if (use_tthr2) src_p2.getReadSlice(u8, plane);
+                    const srcp_n2 = if (use_tthr2) src_n2.getReadSlice(u8, plane);
+                    const w, const h, const stride = src.getDimensions(u8, plane).tuple();
+                    filter.processPlane(use_tthr2, dst.getWriteSlice(u8, plane), srcp_p2, src_p1.getReadSlice(u8, plane), src.getReadSlice(u8, plane), src_n1.getReadSlice(u8, plane), srcp_n2, stride, w, h, d.p);
                 }
 
                 src_p1.deinit();
@@ -93,9 +93,9 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
     const ssw: u5 = @intCast(d.vi.format.subSamplingW);
     const ssh: u5 = @intCast(d.vi.format.subSamplingH);
     d.p = filter.Params.init(
-        map_in.getValue(i32, "thr") orelse 12,
-        map_in.getValue(i32, "tmax") orelse 12,
-        map_in.getValue(i32, "tthr2") orelse 0,
+        map_in.get(i32, "thr") orelse 12,
+        map_in.get(i32, "tmax") orelse 12,
+        map_in.get(i32, "tthr2") orelse 0,
         @as(u32, @intCast(d.vi.width)) >> ssw,
         @as(u32, @intCast(d.vi.height)) >> ssh,
     ) catch |e| {

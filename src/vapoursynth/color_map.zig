@@ -28,18 +28,18 @@ fn colorMapGetFrame(n: c_int, activation_reason: vs.ActivationReason, instance_d
         const src = zapi.initZFrame(d.node, n);
         defer src.deinit();
 
-        const dst = src.newVideoFrame3(.{ .format = &d.vi.format });
-        const w, const h, const stride = src.getDimensions(0);
-        const srcp = src.getReadSlice(0);
-        const dstp = dst.getWriteSlices();
+        const dst = src.newVideoFrame(.{ .format = &d.vi.format });
+        const w, const h, const stride = src.getDimensions(u8, 0).tuple();
+        const srcp = src.getReadSlice(u8, 0);
+        const dstp = dst.getWriteSlices(u8);
 
         filter.mapPlane(srcp, .{ dstp[0], dstp[1], dstp[2] }, w, h, stride, &d.lut);
 
         const props = dst.getPropertiesRW();
-        props.setMatrix(.RGB);
-        props.setTransfer(.IEC_61966_2_1);
-        props.setPrimaries(.BT709);
-        props.setRange(.FULL);
+        props.setReservedProp(.Matrix, .RGB);
+        props.setReservedProp(.Transfer, .IEC_61966_2_1);
+        props.setReservedProp(.Primaries, .BT709);
+        props.setReservedProp(.Range, .FULL);
 
         return dst.frame;
     }
@@ -69,7 +69,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
         return;
     }
 
-    const icolor = map_in.getValue(i32, "color") orelse 20;
+    const icolor = map_in.get(i32, "color") orelse 20;
     if (icolor < 0 or icolor > 21) {
         map_out.setError(filter_name ++ ": \"color\" should be between 0 and 21.");
         zapi.freeNode(d.node);

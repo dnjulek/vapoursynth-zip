@@ -3,7 +3,6 @@ const std = @import("std");
 const vszip = @import("../vszip.zig");
 const vapoursynth = vszip.vapoursynth;
 const vs = vapoursynth.vapoursynth4;
-const vsh = vapoursynth.vshelper;
 const ZAPI = vapoursynth.ZAPI;
 
 const allocator = std.heap.c_allocator;
@@ -48,7 +47,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
     d.node1 = map_in.getNode("clipa").?;
     d.node2 = map_in.getNode("clipb").?;
     var vi = zapi.getVideoInfo(d.node1).*;
-    const mismatch = map_in.getBool("mismatch") orelse false;
+    const mismatch = map_in.get(bool, "mismatch") orelse false;
     rfsValidateInput(map_out, d.node1, d.node2, &vi, mismatch, &zapi) catch return;
     d.replace = allocator.alloc(bool, @intCast(vi.numFrames)) catch unreachable;
 
@@ -61,7 +60,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
         var nodes = [3]*vs.Node{ d.node1, d.node1, d.node1 };
         i = 0;
         while (i < ne) : (i += 1) {
-            const e = map_in.getValue2(i32, "planes", i).?;
+            const e = map_in.getAt(i32, "planes", i).?;
             if ((e < 0) or (e >= np)) {
                 map_out.setError(filter_name ++ ": plane index out of range.");
                 zapi.freeNode(d.node1);
@@ -97,7 +96,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
     i = 0;
     ne = map_in.numElements("frames") orelse 0;
     while (i < ne) : (i += 1) {
-        const f_raw: i64 = map_in.getValue2(i64, "frames", i).?;
+        const f_raw: i64 = map_in.getAt(i64, "frames", i).?;
         if (f_raw < 0) {
             const msg = allocator.printSentinel(
                 "{s}: frame index ({}) must be non-negative.",
@@ -166,7 +165,7 @@ fn rfsValidateInput(out: ZAPI.ZMap(?*vs.Map), node1: *vs.Node, node2: *vs.Node, 
         }
     }
 
-    if (!vsh.isSameVideoFormat(&outvi.format, &vi2.format)) {
+    if (!outvi.format.isSame(&vi2.format)) {
         if (mismatch) {
             outvi.format = .{};
         } else {

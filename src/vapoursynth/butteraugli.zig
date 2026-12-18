@@ -6,7 +6,6 @@ const vszip = @import("../vszip.zig");
 
 const vapoursynth = vszip.vapoursynth;
 const vs = vapoursynth.vapoursynth4;
-const vsh = vapoursynth.vshelper;
 const ZAPI = vapoursynth.ZAPI;
 
 const allocator = std.heap.c_allocator;
@@ -60,8 +59,8 @@ fn releaseScratch(d: *Data, buf: Scratch) void {
 fn input(d: *const Data, s: *const Source, f: anytype) filter.Input {
     return .{
         .kind = d.kind,
-        .planes = .{ f.getReadSlice(0).ptr, f.getReadSlice(1).ptr, f.getReadSlice(2).ptr },
-        .stride = f.getStride(0),
+        .planes = .{ f.getReadSlice(u8, 0).ptr, f.getReadSlice(u8, 1).ptr, f.getReadSlice(u8, 2).ptr },
+        .stride = f.getStride(u8, 0),
         .lut = s.lut,
         .srgb = s.srgb,
     };
@@ -87,7 +86,7 @@ fn butteraugliGetFrame(n: c_int, activation_reason: vs.ActivationReason, instanc
 
         const dst = switch (d.distmap) {
             0 => src1.copyFrame(),
-            else => src1.newVideoFrame3(.{ .format = &d.vi_out.format }),
+            else => src1.newVideoFrame(.{ .format = &d.vi_out.format }),
         };
         const props = dst.getPropertiesRW();
         switch (d.distmap) {
@@ -95,18 +94,18 @@ fn butteraugliGetFrame(n: c_int, activation_reason: vs.ActivationReason, instanc
                 writeHeatmap(d, &dst, &ctx);
                 // butteraugli_main saves these colors as an sRGB image; the
                 // reference's color tags (e.g. a linear _Transfer) don't apply
-                props.setInt("_Transfer", 13, .Replace); // IEC 61966-2-1 (sRGB)
-                props.setInt("_Primaries", 1, .Replace); // BT.709
-                props.setInt("_Matrix", 0, .Replace); // RGB
-                props.setRange(.FULL);
+                props.setReservedProp(.Transfer, .IEC_61966_2_1);
+                props.setReservedProp(.Primaries, .BT709);
+                props.setReservedProp(.Matrix, .RGB);
+                props.setReservedProp(.Range, .FULL);
             },
             2 => {
                 writeRaw(d, &dst, &ctx);
                 // plain numbers, not light: drop the inherited color tags
                 // (_ColorRange is left alone: deleting the alias deletes _Range)
-                props.deleteKey("_Transfer");
-                props.deleteKey("_Primaries");
-                props.deleteKey("_Matrix");
+                props.deleteReservedProp(.Transfer);
+                props.deleteReservedProp(.Primaries);
+                props.deleteReservedProp(.Matrix);
             },
             else => {},
         }
@@ -129,8 +128,8 @@ fn writeHeatmap(d: *const Data, dst: anytype, ctx: *const filter.Context) void {
                 .f32 => f32,
             };
             var planes: [3][]T = undefined;
-            for (0..3) |c| planes[c] = dst.getWriteSlice2(T, @intCast(c));
-            const stride = dst.getStride2(T, 0);
+            for (0..3) |c| planes[c] = dst.getWriteSlice(T, @intCast(c));
+            const stride = dst.getStride(T, 0);
             const peak: f32 = if (T == f32) 1.0 else @floatFromInt((@as(u32, 1) << @intCast(d.bits)) - 1);
             for (0..d.h) |y| {
                 for (0..d.w) |x| {
@@ -147,8 +146,8 @@ fn writeHeatmap(d: *const Data, dst: anytype, ctx: *const filter.Context) void {
 fn writeRaw(d: *const Data, dst: anytype, ctx: *const filter.Context) void {
     const map = ctx.diffmap();
     const ms = ctx.full.stride;
-    const out = dst.getWriteSlice2(f32, 0);
-    const stride = dst.getStride2(f32, 0);
+    const out = dst.getWriteSlice(f32, 0);
+    const stride = dst.getStride(f32, 0);
     for (0..d.h) |y| @memcpy(out[y * stride ..][0..d.w], map[y * ms ..][0..d.w]);
 }
 
@@ -169,7 +168,7 @@ fn butteraugliFree(instance_data: ?*anyopaque, core: ?*vs.Core, vsapi: ?*const v
 fn frame0Srgb(node: ?*vs.Node, zapi: *const ZAPI, err: []u8) ?bool {
     const frame = zapi.getFrame(0, node, err) orelse return null;
     defer zapi.freeFrame(frame);
-    return zapi.initZMap(zapi.getFramePropertiesRO(frame)).getTransfer() != .LINEAR;
+    return zapi.initZMap(zapi.getFramePropertiesRO(frame)).getReservedProp(.Transfer) != .LINEAR;
 }
 
 pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core, vsapi: ?*const vs.API) callconv(.c) void {
@@ -177,7 +176,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
     const zapi = ZAPI.init(vsapi, core, null);
     const map_in = zapi.initZMap(in);
     var print_buf: [256]u8 = undefined;
-    const map_out = zapi.initZMap2(out, &print_buf);
+    const map_out = zapi.initZMapWithBuf(out, &print_buf);
 
     d.node1, const vi1 = map_in.getNodeVi("reference").?;
     d.node2, const vi2 = map_in.getNodeVi("distorted").?;
@@ -189,7 +188,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
         }
     }.f;
 
-    if (!vsh.isConstantVideoFormat(vi1) or !vsh.isSameVideoInfo(vi1, vi2)) {
+    if (!vi1.isConstant() or !vi1.isSame(vi2)) {
         return fail(&map_out, &zapi, &nodes, "both clips must have the same constant format and dimensions.");
     }
     if (vi1.numFrames != vi2.numFrames) return fail(&map_out, &zapi, &nodes, "clips must have the same length.");
@@ -205,7 +204,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
     d.params.intensity_target = @floatCast(hz.getFloat(f64, 80.0, 0.001, 10000.0, "intensity_target", filter_name, map_in, map_out, &nodes, &zapi) catch return);
     d.params.hf_asymmetry = @floatCast(hz.getFloat(f64, 1.0, 0.001, 1000.0, "hf_asymmetry", filter_name, map_in, map_out, &nodes, &zapi) catch return);
     d.params.xmul = @floatCast(hz.getFloat(f64, 1.0, 0.0, 1000.0, "xmul", filter_name, map_in, map_out, &nodes, &zapi) catch return);
-    const dm = map_in.getValue(i64, "distmap") orelse 0;
+    const dm = map_in.get(i64, "distmap") orelse 0;
     if (dm < 0 or dm > 2) return fail(&map_out, &zapi, &nodes, "distmap must be 0 (off), 1 (heatmap) or 2 (raw).");
     d.distmap = @intCast(dm);
 

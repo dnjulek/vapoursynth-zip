@@ -35,14 +35,14 @@ fn CombMask(comptime metric_1: bool, comptime expand: bool, comptime motion: boo
                 defer src.deinit();
                 const prv = if (motion) zapi.initZFrame(d.node, @max(0, n - 1));
                 defer if (motion) prv.deinit();
-                const dst = src.newVideoFrame();
+                const dst = src.newVideoFrame(.{});
 
                 var plane: u32 = 0;
                 while (plane < d.vi.format.numPlanes) : (plane += 1) {
-                    const srcp = src.getReadSlice(plane);
-                    const prvp = if (motion) prv.getReadSlice(plane);
-                    const dstp = dst.getWriteSlice(plane);
-                    const w, const h, const stride = src.getDimensions(plane);
+                    const srcp = src.getReadSlice(u8, plane);
+                    const prvp = if (motion) prv.getReadSlice(u8, plane);
+                    const dstp = dst.getWriteSlice(u8, plane);
+                    const w, const h, const stride = src.getDimensions(u8, plane).tuple();
                     filter.process(
                         srcp,
                         prvp,
@@ -88,10 +88,10 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
         return;
     }
 
-    const cthresh = map_in.getValue(i32, "cthresh") orelse 6;
-    const mthresh = map_in.getValue(i16, "mthresh") orelse 9;
-    const expand = map_in.getBool("expand") orelse true;
-    const metric_1 = map_in.getBool("metric") orelse false;
+    const cthresh = map_in.get(i32, "cthresh") orelse 6;
+    const mthresh = map_in.get(i16, "mthresh") orelse 9;
+    const expand = map_in.get(bool, "expand") orelse true;
+    const metric_1 = map_in.get(bool, "metric") orelse false;
     const cth_max: i32 = if (metric_1) 65025 else 255;
 
     if ((cthresh > cth_max) or (cthresh < 0)) {

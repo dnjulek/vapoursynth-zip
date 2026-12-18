@@ -33,13 +33,13 @@ fn CombMaskMT(comptime same_thr: bool) type {
 
                 defer src.deinit();
 
-                const dst = src.newVideoFrame();
+                const dst = src.newVideoFrame(.{});
 
                 var plane: u32 = 0;
                 while (plane < d.vi.format.numPlanes) : (plane += 1) {
-                    const srcp = src.getReadSlice(plane);
-                    const dstp = dst.getWriteSlice(plane);
-                    const w, const h, const stride = src.getDimensions(plane);
+                    const srcp = src.getReadSlice(u8, plane);
+                    const dstp = dst.getWriteSlice(u8, plane);
+                    const w, const h, const stride = src.getDimensions(u8, plane).tuple();
                     filter.process(
                         srcp,
                         dstp,
@@ -82,8 +82,8 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
         return;
     }
 
-    const thy1 = map_in.getValue(i16, "thY1") orelse 30;
-    const thy2 = map_in.getValue(i16, "thY2") orelse 30;
+    const thy1 = map_in.get(i16, "thY1") orelse 30;
+    const thy2 = map_in.get(i16, "thY2") orelse 30;
 
     if (thy1 > 255 or thy1 < 0) {
         map_out.setError(filter_name ++ ": thY1 value should be in range [0;255]");

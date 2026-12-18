@@ -43,11 +43,11 @@ fn PlaneMinMax(comptime T: type, comptime refb: bool, comptime no_thr: bool) typ
                 while (plane < d.vi.format.numPlanes) : (plane += 1) {
                     if (!(d.planes[plane])) continue;
 
-                    const srcp = src.getReadSlice2(T, plane);
-                    const w, const h, const stride = src.getDimensions2(T, plane);
+                    const srcp = src.getReadSlice(T, plane);
+                    const w, const h, const stride = src.getDimensions(T, plane).tuple();
 
                     if (refb) {
-                        const refp = ref.getReadSlice2(T, plane);
+                        const refp = ref.getReadSlice(T, plane);
                         if (no_thr) {
                             filter.minMaxNoThrRef(T, srcp, refp, stride, &props, w, h, &d.k);
                         } else {
@@ -169,7 +169,7 @@ pub fn getThr(in: ZAPI.ZMap(?*const vs.Map), out: ZAPI.ZMap(?*vs.Map), nodes: []
         if (node) |n| zapi.freeNode(n);
     };
 
-    const thr: f64 = in.getValue(f64, key) orelse 0;
+    const thr: f64 = in.get(f64, key) orelse 0;
     try hz.checkFinite(thr, filter_name, key, null, out);
     if (thr < 0 or thr > 1) {
         out.setError(filter_name ++ ": " ++ key ++ " should be a float between 0.0 and 1.0");

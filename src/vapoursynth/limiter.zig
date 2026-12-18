@@ -34,7 +34,7 @@ pub fn LimiterRT(comptime T: type, np: comptime_int, idx: comptime_int) type {
             } else if (activation_reason == .AllFramesReady) {
                 const src = zapi.initZFrame(d.node, n);
                 defer src.deinit();
-                const dst = src.newVideoFrame2(comptime_planes[idx]);
+                const dst = src.newVideoFrameCopyPlanes(comptime_planes[idx]);
 
                 comptime var plane = 0;
                 inline while (plane < np) : (plane += 1) {
@@ -43,7 +43,7 @@ pub fn LimiterRT(comptime T: type, np: comptime_int, idx: comptime_int) type {
                     const max: T = if (@typeInfo(T) == .int) @intCast(d.max[plane]) else @floatCast(d.maxf[plane]);
                     const min: T = if (@typeInfo(T) == .int) @intCast(d.min[plane]) else @floatCast(d.minf[plane]);
 
-                    filter.clampSlice(T, dst.getWriteSlice2(T, plane), src.getReadSlice2(T, plane), min, max);
+                    filter.clampSlice(T, dst.getWriteSlice(T, plane), src.getReadSlice(T, plane), min, max);
                 }
 
                 return dst.frame;
@@ -65,13 +65,13 @@ pub fn Limiter(comptime T: type, rng: anytype, np: comptime_int, idx: comptime_i
             } else if (activation_reason == .AllFramesReady) {
                 const src = zapi.initZFrame(d.node, n);
                 defer src.deinit();
-                const dst = src.newVideoFrame2(comptime_planes[idx]);
+                const dst = src.newVideoFrameCopyPlanes(comptime_planes[idx]);
 
                 comptime var plane = 0;
                 inline while (plane < np) : (plane += 1) {
                     if (!(comptime_planes[idx][plane])) continue;
 
-                    filter.clampSlice(T, dst.getWriteSlice2(T, plane), src.getReadSlice2(T, plane), rng[0][plane], rng[1][plane]);
+                    filter.clampSlice(T, dst.getWriteSlice(T, plane), src.getReadSlice(T, plane), rng[0][plane], rng[1][plane]);
                 }
 
                 return dst.frame;
@@ -266,7 +266,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
     // variant is 100% of kernel work for the default 8-bit invocation).
     // 9..14-bit formats are excluded: their u16 carrier can hold values above
     // the nominal peak, which the full-range table really does clamp.
-    if (!has_min and !(map_in.getBool("tv_range") orelse false) and
+    if (!has_min and !(map_in.get(bool, "tv_range") orelse false) and
         (bps == .U8 or bps == .U16 or bps == .U32))
     {
         _ = map_out.consumeNode("clip", d.node, .Replace);
@@ -278,8 +278,8 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
         if (std.mem.eql(bool, &comptime_planes[i], &planes)) break i;
     } else 0;
 
-    const tv_range = map_in.getBool("tv_range") orelse false;
-    const mask = map_in.getBool("mask") orelse false;
+    const tv_range = map_in.get(bool, "tv_range") orelse false;
+    const mask = map_in.get(bool, "mask") orelse false;
     const yuv = (d.vi.format.colorFamily == .YUV) and !mask;
     const get_frame: vs.FilterGetFrame = selectGetFrame(has_min, tv_range, yuv, num_planes, bps, idx);
 

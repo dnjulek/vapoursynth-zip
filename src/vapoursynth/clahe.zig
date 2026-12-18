@@ -34,19 +34,19 @@ fn CLAHE(comptime T: type, comptime clamp: bool) type {
             } else if (activation_reason == .AllFramesReady) {
                 const src = zapi.initZFrame(d.node, n);
                 defer src.deinit();
-                const dst = src.newVideoFrame();
+                const dst = src.newVideoFrame(.{});
 
                 var plane: u32 = 0;
                 while (plane < d.vi.format.numPlanes) : (plane += 1) {
-                    const srcp = src.getReadSlice2(T, plane);
-                    const dstp = dst.getWriteSlice2(T, plane);
-                    const width, const height, const stride = src.getDimensions2(T, plane);
+                    const srcp = src.getReadSlice(T, plane);
+                    const dstp = dst.getWriteSlice(T, plane);
+                    const width, const height, const stride = src.getDimensions(T, plane).tuple();
                     const chroma = d.vi.format.colorFamily == .YUV and plane > 0;
                     filter.applyCLAHE(T, clamp, srcp, dstp, stride, width, height, d.limit, &d.tiles, d.bits, chroma) catch return hz.frameOom(&zapi, filter_name, dst);
                 }
 
                 const dst_prop = dst.getPropertiesRW();
-                dst_prop.setRange(.FULL);
+                dst_prop.setReservedProp(.Range, .FULL);
                 return dst.frame;
             }
 
@@ -75,7 +75,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
     // float is equalized on 16-bit bins (see filters/clahe.zig Bins)
     d.bits = if (d.vi.format.sampleType == .Integer) @intCast(d.vi.format.bitsPerSample) else 16;
 
-    d.limit = map_in.getValue(u32, "limit") orelse 7;
+    d.limit = map_in.get(u32, "limit") orelse 7;
     const df_arr = [2]i64{ 3, 3 };
     const tiles_arr = map_in.getIntArray("tiles") orelse &df_arr;
     if (tiles_arr.len < 1 or tiles_arr.len > 2) {

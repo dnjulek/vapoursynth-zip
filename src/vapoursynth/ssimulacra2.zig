@@ -7,7 +7,6 @@ const vszip = @import("../vszip.zig");
 
 const vapoursynth = vszip.vapoursynth;
 const vs = vapoursynth.vapoursynth4;
-const vsh = vapoursynth.vshelper;
 const vsc = vapoursynth.vsconstants;
 const ZAPI = vapoursynth.ZAPI;
 
@@ -27,15 +26,15 @@ const Source = struct {
     yuv: ?filter_ssim.YuvSetup = null,
 
     fn input(self: *const Source, f: anytype) ?filter_ssim.Input {
-        const planes = [3][*]const u8{ f.getReadSlice(0).ptr, f.getReadSlice(1).ptr, f.getReadSlice(2).ptr };
+        const planes = [3][*]const u8{ f.getReadSlice(u8, 0).ptr, f.getReadSlice(u8, 1).ptr, f.getReadSlice(u8, 2).ptr };
         if (self.yuv) |*ys| {
             const props = f.getPropertiesRO();
             // like resize: the frame's _Range (or the older _ColorRange)
-            const full = if (props.getRange()) |r| r == .FULL else if (props.getColorRange()) |r| r == .FULL else false;
-            const y = ys.frame(full, props.getInt(i64, "_Matrix"), props.getInt(i64, "_ChromaLocation")) orelse return null;
-            return filter_ssim.YuvSetup.input(y, planes, .{ f.getStride(0), f.getStride(1), f.getStride(2) }, self.srgb);
+            const full = if (props.getReservedProp(.Range)) |r| r == .FULL else if (props.getReservedProp(.ColorRange)) |r| r == .FULL else false;
+            const y = ys.frame(full, props.get(i64, "_Matrix"), props.get(i64, "_ChromaLocation")) orelse return null;
+            return filter_ssim.YuvSetup.input(y, planes, .{ f.getStride(u8, 0), f.getStride(u8, 1), f.getStride(u8, 2) }, self.srgb);
         }
-        return .{ .kind = self.kind, .planes = planes, .stride = f.getStride(0), .lut = self.lut, .srgb = self.srgb };
+        return .{ .kind = self.kind, .planes = planes, .stride = f.getStride(u8, 0), .lut = self.lut, .srgb = self.srgb };
     }
 
     fn deinit(self: *Source) void {
@@ -207,7 +206,7 @@ fn prepare(node: *?*vs.Node, src: *Source, zapi: *const ZAPI, err: []u8) error{U
     // null (with the message in `err`) when frame 0 fails upstream
     const frame = zapi.getFrame(0, node.*, err) orelse return error.UpstreamFailed;
     defer zapi.freeFrame(frame);
-    src.srgb = zapi.initZMap(zapi.getFramePropertiesRO(frame)).getTransfer() != .LINEAR;
+    src.srgb = zapi.initZMap(zapi.getFramePropertiesRO(frame)).getReservedProp(.Transfer) != .LINEAR;
 
     if (yuv) {
         src.kind = .yuv;
@@ -229,5 +228,5 @@ fn prepare(node: *?*vs.Node, src: *Source, zapi: *const ZAPI, err: []u8) error{U
 fn frame0MatrixOk(node: ?*vs.Node, zapi: *const ZAPI, err: []u8) error{UpstreamFailed}!bool {
     const frame = zapi.getFrame(0, node, err) orelse return error.UpstreamFailed;
     defer zapi.freeFrame(frame);
-    return filter_ssim.YuvSetup.matrixOk(zapi.initZMap(zapi.getFramePropertiesRO(frame)).getInt(i64, "_Matrix"));
+    return filter_ssim.YuvSetup.matrixOk(zapi.initZMap(zapi.getFramePropertiesRO(frame)).get(i64, "_Matrix"));
 }

@@ -85,7 +85,7 @@ fn NLMeans(comptime T: type, comptime ref: Ref, comptime wmode: u32) type {
             const center = srcs[@intCast(m)];
             var process: [3]bool = @splat(false);
             for (0..C) |c| process[d.plane0 + c] = true;
-            const dst = center.newVideoFrame2(process);
+            const dst = center.newVideoFrameCopyPlanes(process);
 
             const sc = acquireScratch(d) orelse return hz.frameOom(&zapi, filter_name, dst);
 
@@ -99,9 +99,9 @@ fn NLMeans(comptime T: type, comptime ref: Ref, comptime wmode: u32) type {
             for (0..count) |i| {
                 for (0..C) |c| {
                     const p = d.plane0 + @as(u32, @intCast(c));
-                    src_planes[(t0 + i) * C + c] = .{ .data = srcs[i].getReadSlice2(T, p), .stride = srcs[i].getStride2(T, p) };
+                    src_planes[(t0 + i) * C + c] = .{ .data = srcs[i].getReadSlice(T, p), .stride = srcs[i].getStride(T, p) };
                     if (d.ref_node != null) {
-                        ref_planes[(t0 + i) * C + c] = .{ .data = refs[i].getReadSlice2(T, p), .stride = refs[i].getStride2(T, p) };
+                        ref_planes[(t0 + i) * C + c] = .{ .data = refs[i].getReadSlice(T, p), .stride = refs[i].getStride(T, p) };
                     }
                 }
             }
@@ -109,7 +109,7 @@ fn NLMeans(comptime T: type, comptime ref: Ref, comptime wmode: u32) type {
             var dst_planes: [C]Out = undefined;
             for (0..C) |c| {
                 const p = d.plane0 + @as(u32, @intCast(c));
-                dst_planes[c] = .{ .data = dst.getWriteSlice2(T, p), .stride = dst.getStride2(T, p) };
+                dst_planes[c] = .{ .data = dst.getWriteSlice(T, p), .stride = dst.getStride(T, p) };
             }
 
             filter.processFrame(
@@ -163,7 +163,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
     d.node, d.vi = map_in.getNodeVi("clip").?;
     const fmt = d.vi.format;
 
-    if (!vapoursynth.vshelper.isConstantVideoFormat(d.vi)) {
+    if (!d.vi.isConstant()) {
         map_out.setError(filter_name ++ ": only constant format input supported.");
         zapi.freeNode(d.node);
         return;
@@ -216,11 +216,11 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
     const ph: u32 = if (ref == .chroma) @as(u32, @intCast(d.vi.height)) >> ssh else @intCast(d.vi.height);
 
     d.cfg = filter.Config.init(.{
-        .d = map_in.getValue(i64, "d") orelse 1,
-        .a = map_in.getValue(i64, "a") orelse 2,
-        .s = map_in.getValue(i64, "s") orelse 4,
+        .d = map_in.get(i64, "d") orelse 1,
+        .a = map_in.get(i64, "a") orelse 2,
+        .s = map_in.get(i64, "s") orelse 4,
         .h = h,
-        .wmode = map_in.getValue(i64, "wmode") orelse 0,
+        .wmode = map_in.get(i64, "wmode") orelse 0,
         .wref = wref,
         .ref = ref,
         .width = pw,
@@ -234,7 +234,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
     d.ref_node = map_in.getNode("rclip");
     if (d.ref_node != null) {
         const ref_vi = zapi.getVideoInfo(d.ref_node);
-        if (!vapoursynth.vshelper.isSameVideoInfo(d.vi, ref_vi) or ref_vi.numFrames != d.vi.numFrames) {
+        if (!d.vi.isSame(ref_vi) or ref_vi.numFrames != d.vi.numFrames) {
             map_out.setError(filter_name ++ ": 'rclip' must match the source clip's format, dimensions and frame count.");
             zapi.freeNode(d.node);
             zapi.freeNode(d.ref_node);

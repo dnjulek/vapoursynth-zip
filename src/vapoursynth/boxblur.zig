@@ -33,15 +33,15 @@ pub fn BoxBlurCT(comptime T: type, radius: comptime_int) type {
             } else if (activation_reason == .AllFramesReady) {
                 const src = zapi.initZFrame(d.node, n);
                 defer src.deinit();
-                const dst = src.newVideoFrame2(d.planes);
+                const dst = src.newVideoFrameCopyPlanes(d.planes);
 
                 var plane: u32 = 0;
                 while (plane < d.vi.format.numPlanes) : (plane += 1) {
                     if (!(d.planes[plane])) continue;
 
-                    const srcp = src.getReadSlice2(T, plane);
-                    const dstp = dst.getWriteSlice2(T, plane);
-                    const w, const h, const stride = src.getDimensions2(T, plane);
+                    const srcp = src.getReadSlice(T, plane);
+                    const dstp = dst.getWriteSlice(T, plane);
+                    const w, const h, const stride = src.getDimensions(T, plane).tuple();
                     boxblur_ct.hvBlur(T, radius, srcp, dstp, stride, w, h) catch return hz.frameOom(&zapi, filter_name, dst);
                 }
 
@@ -63,7 +63,7 @@ fn BoxBlurRT(comptime T: type) type {
                 zapi.requestFrameFilter(n, d.node);
             } else if (activation_reason == .AllFramesReady) {
                 const src = zapi.initZFrame(d.node, n);
-                const dst = src.newVideoFrame2(d.planes);
+                const dst = src.newVideoFrameCopyPlanes(d.planes);
                 defer src.deinit();
 
                 // one scratch block per frame, shared by every plane (plane 0 is the widest)
@@ -84,17 +84,17 @@ fn BoxBlurRT(comptime T: type) type {
                 while (plane < d.vi.format.numPlanes) : (plane += 1) {
                     if (!(d.planes[plane])) continue;
 
-                    const srcp = src.getReadSlice2(T, plane);
-                    const dstp = dst.getWriteSlice2(T, plane);
-                    const w, const h, const stride = src.getDimensions2(T, plane);
+                    const srcp = src.getReadSlice(T, plane);
+                    const dstp = dst.getWriteSlice(T, plane);
+                    const w, const h, const stride = src.getDimensions(T, plane).tuple();
                     const tmp = struct {
                         scratch: *?@TypeOf(dst),
                         src: @TypeOf(src),
                         plane: u32,
 
                         pub fn get(self: @This()) error{}![]T {
-                            if (self.scratch.* == null) self.scratch.* = self.src.newVideoFrame();
-                            return self.scratch.*.?.getWriteSlice2(T, self.plane);
+                            if (self.scratch.* == null) self.scratch.* = self.src.newVideoFrame(.{});
+                            return self.scratch.*.?.getWriteSlice(T, self.plane);
                         }
                     }{ .scratch = &scratch, .src = src, .plane = plane };
                     boxblur_rt.blurPlane(T, d.p, srcp, dstp, stride, w, h, &sc, tmp) catch return hz.frameOom(&zapi, filter_name, dst);
@@ -131,10 +131,10 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
     hz.mapGetPlanes(map_in, map_out, &nodes, &d.planes, d.vi.format.numPlanes, filter_name, &zapi) catch return;
 
     d.p = .{
-        .hradius = map_in.getValue(u32, "hradius") orelse 1,
-        .vradius = map_in.getValue(u32, "vradius") orelse 1,
-        .hpasses = map_in.getValue(i32, "hpasses") orelse 1,
-        .vpasses = map_in.getValue(i32, "vpasses") orelse 1,
+        .hradius = map_in.get(u32, "hradius") orelse 1,
+        .vradius = map_in.get(u32, "vradius") orelse 1,
+        .hpasses = map_in.get(i32, "hpasses") orelse 1,
+        .vpasses = map_in.get(i32, "vpasses") orelse 1,
     };
 
     {

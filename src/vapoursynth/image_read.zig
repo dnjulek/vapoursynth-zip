@@ -30,10 +30,10 @@ const Dest = struct {
     num_planes: u32,
 
     pub fn targets(self: Dest, comptime T: type) ir.Targets {
-        const width, const height, const stride = self.dst.getDimensions2(T, 0);
+        const width, const height, const stride = self.dst.getDimensions(T, 0).tuple();
         var t: ir.Targets = .{ .stride = stride, .width = width, .height = height };
-        for (0..self.num_planes) |p| t.p[p] = std.mem.sliceAsBytes(self.dst.getWriteSlice2(T, @intCast(p)));
-        if (self.adst) |a| t.a = std.mem.sliceAsBytes(a.getWriteSlice2(T, 0));
+        for (0..self.num_planes) |p| t.p[p] = std.mem.sliceAsBytes(self.dst.getWriteSlice(T, @intCast(p)));
+        if (self.adst) |a| t.a = std.mem.sliceAsBytes(a.getWriteSlice(T, 0));
         return t;
     }
 };
@@ -79,13 +79,13 @@ fn Read(comptime alpha: bool) type {
 
                 if (png_color) |pc| {
                     const cp = ir.colorProps(pc);
-                    props.setMatrix(if (d.vi.format.numPlanes == 1) .BT709 else .RGB);
-                    props.setTransfer(@fromBackingInt(@intCast(cp.transfer)));
-                    props.setPrimaries(@fromBackingInt(@intCast(cp.primaries)));
+                    props.setReservedProp(.Matrix, if (d.vi.format.numPlanes == 1) .BT709 else .RGB);
+                    props.setReservedProp(.Transfer, @fromBackingInt(@intCast(cp.transfer)));
+                    props.setReservedProp(.Primaries, @fromBackingInt(@intCast(cp.primaries)));
                 }
 
                 if (alpha) {
-                    adst.getPropertiesRW().setRange(.FULL);
+                    adst.getPropertiesRW().setReservedProp(.Range, .FULL);
                     props.consumeAlpha(adst.frame);
                 }
 
@@ -138,7 +138,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
     };
     defer image_0.deinit(allocator);
 
-    const validate = map_in.getBool("validate") orelse false;
+    const validate = map_in.get(bool, "validate") orelse false;
     if (validate and d.paths.len > 1) {
         validatePaths(d.paths, map_out, image_0) catch return;
     }

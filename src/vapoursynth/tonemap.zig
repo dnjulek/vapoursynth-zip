@@ -71,8 +71,8 @@ fn propF32(v: f64) f32 {
 
 /// A frame property as f32, stored as float or int (sources differ).
 fn propNum(props: anytype, comptime key: [:0]const u8) f32 {
-    if (props.getFloat(f64, key)) |v| return propF32(v);
-    if (props.getInt(i64, key)) |v| return @floatFromInt(v);
+    if (props.get(f64, key)) |v| return propF32(v);
+    if (props.get(i64, key)) |v| return @floatFromInt(v);
     return 0;
 }
 
@@ -87,8 +87,8 @@ fn propTriple(props: anytype, comptime key: [:0]const u8) ?[3]f32 {
 fn readMeta(frame: anytype) filter.FrameMeta {
     const props = frame.getPropertiesRO();
     var m: filter.FrameMeta = .{};
-    m.full_range = if (props.getRange()) |r| r == .FULL else if (props.getColorRange()) |r| r == .FULL else null;
-    m.chroma_loc = props.getInt(i64, "_ChromaLocation");
+    m.full_range = if (props.getReservedProp(.Range)) |r| r == .FULL else if (props.getReservedProp(.ColorRange)) |r| r == .FULL else null;
+    m.chroma_loc = props.get(i64, "_ChromaLocation");
     m.max_cll = propNum(props, "ContentLightLevelMax");
     m.max_fall = propNum(props, "ContentLightLevelAverage");
     m.mastering_max = propNum(props, "MasteringDisplayMaxLuminance");
@@ -194,28 +194,28 @@ fn elFrame(d: *const Data, zapi: *const ZAPI, i: c_int) ?Frame {
 
 fn planesIn(comptime T: type, f: anytype, el: ?Frame) filter.Planes(T) {
     return .{
-        .ptr = .{ f.getReadSlice2(T, 0).ptr, f.getReadSlice2(T, 1).ptr, f.getReadSlice2(T, 2).ptr },
-        .stride = .{ f.getStride2(T, 0), f.getStride2(T, 1), f.getStride2(T, 2) },
+        .ptr = .{ f.getReadSlice(T, 0).ptr, f.getReadSlice(T, 1).ptr, f.getReadSlice(T, 2).ptr },
+        .stride = .{ f.getStride(T, 0), f.getStride(T, 1), f.getStride(T, 2) },
         .el = if (el) |e| .{
-            .ptr = .{ e.getReadSlice2(u16, 0).ptr, e.getReadSlice2(u16, 1).ptr, e.getReadSlice2(u16, 2).ptr },
-            .stride = .{ e.getStride2(u16, 0), e.getStride2(u16, 1), e.getStride2(u16, 2) },
+            .ptr = .{ e.getReadSlice(u16, 0).ptr, e.getReadSlice(u16, 1).ptr, e.getReadSlice(u16, 2).ptr },
+            .stride = .{ e.getStride(u16, 0), e.getStride(u16, 1), e.getStride(u16, 2) },
         } else null,
     };
 }
 
-fn vsPrimaries(p: tc.Prim) i64 {
+fn vsPrimaries(p: tc.Prim) vapoursynth.vsconstants.ColorPrimaries {
     return switch (p) {
-        .bt601_525 => 6,
-        .bt601_625 => 5,
-        .unknown, .bt709 => 1,
-        .bt470m => 4,
-        .ebu3213 => 22,
-        .bt2020 => 9,
-        .cie1931 => 10,
-        .dci_p3 => 11,
-        .display_p3 => 12,
-        .film_c => 8,
-        else => 2,
+        .bt601_525 => .ST170_M,
+        .bt601_625 => .BT470_BG,
+        .unknown, .bt709 => .BT709,
+        .bt470m => .BT470_M,
+        .ebu3213 => .EBU3213_E,
+        .bt2020 => .BT2020,
+        .cie1931 => .ST428,
+        .dci_p3 => .ST431_2,
+        .display_p3 => .ST432_1,
+        .film_c => .FILM,
+        else => .UNSPECIFIED,
     };
 }
 
@@ -342,10 +342,10 @@ fn Tonemap(comptime T: type) type {
             };
             defer plan.deinit(&d.gamut);
 
-            const dst = src.newVideoFrame3(.{ .format = &d.vi.format });
+            const dst = src.newVideoFrame(.{ .format = &d.vi.format });
             const out: filter.PlanesOut(T) = .{
-                .ptr = .{ dst.getWriteSlice2(T, 0).ptr, dst.getWriteSlice2(T, 1).ptr, dst.getWriteSlice2(T, 2).ptr },
-                .stride = .{ dst.getStride2(T, 0), dst.getStride2(T, 1), dst.getStride2(T, 2) },
+                .ptr = .{ dst.getWriteSlice(T, 0).ptr, dst.getWriteSlice(T, 1).ptr, dst.getWriteSlice(T, 2).ptr },
+                .stride = .{ dst.getStride(T, 0), dst.getStride(T, 1), dst.getStride(T, 2) },
             };
             const el = elFrame(d, &zapi, n);
             defer if (el) |e| e.deinit();
@@ -356,15 +356,15 @@ fn Tonemap(comptime T: type) type {
 
             const props = dst.getPropertiesRW();
             const dst_trc = setup.dst.trc;
-            props.setInt("_Matrix", if (d.cfg.rgb) 0 else if (dst_trc == .bt1886) 1 else 9, .Replace);
-            props.setInt("_Transfer", switch (dst_trc) {
-                .bt1886 => 1,
-                .pq => 16,
-                .hlg => 18,
-            }, .Replace);
-            props.setInt("_Primaries", vsPrimaries(setup.dst.prim), .Replace);
-            props.setRange(if (d.cfg.rgb or d.cfg.float or setup.full) .FULL else .LIMITED);
-            props.deleteKey("_ChromaLocation");
+            props.setReservedProp(.Matrix, if (d.cfg.rgb) .RGB else if (dst_trc == .bt1886) .BT709 else .BT2020_NCL);
+            props.setReservedProp(.Transfer, switch (dst_trc) {
+                .bt1886 => .BT709,
+                .pq => .ST2084,
+                .hlg => .ARIB_B67,
+            });
+            props.setReservedProp(.Primaries, vsPrimaries(setup.dst.prim));
+            props.setReservedProp(.Range, if (d.cfg.rgb or d.cfg.float or setup.full) .FULL else .LIMITED);
+            props.deleteReservedProp(.ChromaLocation);
             return dst.frame;
         }
 
@@ -409,11 +409,11 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
     const zapi = ZAPI.init(vsapi, core, null);
     const map_in = zapi.initZMap(in);
     var print_buf: [512]u8 = @splat(0);
-    const map_out = zapi.initZMap2(out, &print_buf);
+    const map_out = zapi.initZMapWithBuf(out, &print_buf);
     d.node, const vi = map_in.getNodeVi("clip").?;
     const fmt = vi.format;
 
-    if (!vapoursynth.vshelper.isConstantVideoFormat(vi)) return fail(map_out, &zapi, d.node, filter_name ++ ": only constant format input supported.");
+    if (!vi.isConstant()) return fail(map_out, &zapi, d.node, filter_name ++ ": only constant format input supported.");
     // 9- to 16-bit integers share the u16 carrier
     const int_in = fmt.sampleType == .Integer and fmt.bitsPerSample >= 9 and fmt.bitsPerSample <= 16;
     const f32in = fmt.sampleType == .Float and fmt.bitsPerSample == 32;
@@ -433,13 +433,13 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
     // use_dovi only selects the enhancement layer, as in vs-placebo (the
     // RPU metadata applies whenever the prop is present)
     // dovi_el is taken last, after every other argument (see below)
-    const use_dovi = (map_in.getValue(i64, "use_dovi") orelse @intFromBool(src_csp == 3)) != 0;
+    const use_dovi = map_in.get(bool, "use_dovi") orelse (src_csp == 3);
     if (src_csp == 3 and !(fmt.colorFamily == .YUV and int_in)) {
         return fail(map_out, &zapi, d.node, filter_name ++ ": Dolby Vision input must be an integer YUV clip.");
     }
 
-    const tone_index = mp.getValue(i64, "tone_mapping_function", @intFromEnum(tc.ToneFn.spline), 0, tc.ToneFn.names.len - 1) catch return zapi.freeNode(d.node);
-    var tone_fn: tc.ToneFn = @enumFromInt(tone_index);
+    const tone_index = mp.getValue(i64, "tone_mapping_function", @backingInt(tc.ToneFn.spline), 0, tc.ToneFn.names.len - 1) catch return zapi.freeNode(d.node);
+    var tone_fn: tc.ToneFn = @fromBackingInt(@intCast(tone_index));
     if (map_in.getData("tone_mapping_function_s", 0)) |name| {
         tone_fn = tc.ToneFn.fromName(name) orelse {
             hz.setArgError(map_out, "{s}: unknown tone_mapping_function_s '{s}'.", .{ filter_name, name });
@@ -448,9 +448,9 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
     }
 
     const fmax = 10000.0;
-    const dst_prim: ?tc.Prim = if (map_in.getValue(i64, "dst_prim")) |_| blk: {
+    const dst_prim: ?tc.Prim = if (map_in.get(i64, "dst_prim")) |_| blk: {
         const v = mp.getValue(i64, "dst_prim", 0, 0, tc.Prim.count - 1) catch return zapi.freeNode(d.node);
-        break :blk @enumFromInt(v);
+        break :blk @fromBackingInt(@intCast(v));
     } else null;
 
     // vs-placebo always passes tone_mapping_param (param_def when absent),
@@ -475,14 +475,14 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
     }
 
     d.cfg = .{
-        .src_csp = @enumFromInt(src_csp),
-        .dst_csp = @enumFromInt(dst_csp),
+        .src_csp = @fromBackingInt(@intCast(src_csp)),
+        .dst_csp = @fromBackingInt(@intCast(dst_csp)),
         .dst_prim = dst_prim,
         .src_max = @floatCast(mp.getValue(f64, "src_max", 0, 0, fmax) catch return zapi.freeNode(d.node)),
         .src_min = @floatCast(mp.getValue(f64, "src_min", 0, 0, fmax) catch return zapi.freeNode(d.node)),
         .dst_max = @floatCast(mp.getValue(f64, "dst_max", 0, 0, fmax) catch return zapi.freeNode(d.node)),
         .dst_min = @floatCast(mp.getValue(f64, "dst_min", 0, 0, fmax) catch return zapi.freeNode(d.node)),
-        .peak_detect = (mp.getValue(i64, "dynamic_peak_detection", 1, 0, 1) catch return zapi.freeNode(d.node)) != 0,
+        .peak_detect = mp.getBool("dynamic_peak_detection", true) catch return zapi.freeNode(d.node),
         .peak = .{
             // capped so that five periods fit Config.max_window
             .smoothing_period = @floatCast(mp.getValue(f64, "smoothing_period", 20, 0, filter.Config.max_smoothing_period) catch return zapi.freeNode(d.node)),
@@ -491,17 +491,17 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
             .percentile = @floatCast(mp.getValue(f64, "percentile", 100, 0, 100) catch return zapi.freeNode(d.node)),
             .black_cutoff = @floatCast(mp.getValue(f64, "black_cutoff", 1, 0, 100) catch return zapi.freeNode(d.node)),
         },
-        .gamut_fn = @enumFromInt(mp.getValue(i64, "gamut_mapping", @intFromEnum(tc.GamutFn.perceptual), 0, tc.GamutFn.count - 1) catch return zapi.freeNode(d.node)),
+        .gamut_fn = @fromBackingInt(@intCast(mp.getValue(i64, "gamut_mapping", @backingInt(tc.GamutFn.perceptual), 0, tc.GamutFn.count - 1) catch return zapi.freeNode(d.node))),
         .tone_fn = tone_fn,
         .tone_param = @floatCast(mp.getValue(f64, "tone_mapping_param", param_def, 0, 10) catch return zapi.freeNode(d.node)),
-        .metadata = @enumFromInt(mp.getValue(i64, "metadata", 0, 0, 4) catch return zapi.freeNode(d.node)),
-        .show_clipping = (mp.getValue(i64, "show_clipping", 0, 0, 1) catch return zapi.freeNode(d.node)) != 0,
+        .metadata = @fromBackingInt(@intCast(mp.getValue(i64, "metadata", 0, 0, 4) catch return zapi.freeNode(d.node))),
+        .show_clipping = mp.getBool("show_clipping", false) catch return zapi.freeNode(d.node),
         .contrast_recovery = @floatCast(mp.getValue(f64, "contrast_recovery", 0, 0, 10) catch return zapi.freeNode(d.node)),
         .contrast_smoothness = @floatCast(mp.getValue(f64, "contrast_smoothness", 3.5, 1, 32) catch return zapi.freeNode(d.node)),
         .lut_size = @intCast(mp.getValue(i64, "lut_size", 256, 2, 4096) catch return zapi.freeNode(d.node)),
         .mastering_clip = @floatCast(mp.getValue(f64, "mastering_clip", 1, 0, 1) catch return zapi.freeNode(d.node)),
         .film_strength = @floatCast(mp.getValue(f64, "film_strength", 0.3, 0, 2) catch return zapi.freeNode(d.node)),
-        .inverse_tone_mapping = (mp.getValue(i64, "inverse_tone_mapping", 0, 0, 1) catch return zapi.freeNode(d.node)) != 0,
+        .inverse_tone_mapping = mp.getBool("inverse_tone_mapping", false) catch return zapi.freeNode(d.node),
         // ranges as documented on pl_tone_map_constants / pl_gamut_map_constants
         .tone_constants = .{
             .knee_adaptation = @floatCast(mp.getValue(f64, "knee_adaptation", 0.4, 0, 1) catch return zapi.freeNode(d.node)),
@@ -516,9 +516,9 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
             .linear_knee = @floatCast(mp.getValue(f64, "linear_knee", 0.3, 0, 1) catch return zapi.freeNode(d.node)),
             .exposure = @floatCast(mp.getValue(f64, "exposure", 1, 0, 10) catch return zapi.freeNode(d.node)),
         },
-        .gamut_expansion = (mp.getValue(i64, "gamut_expansion", 0, 0, 1) catch return zapi.freeNode(d.node)) != 0,
+        .gamut_expansion = mp.getBool("gamut_expansion", false) catch return zapi.freeNode(d.node),
         .lut3d_size = lut3d,
-        .lut3d_tricubic = (mp.getValue(i64, "lut3d_tricubic", 0, 0, 1) catch return zapi.freeNode(d.node)) != 0,
+        .lut3d_tricubic = mp.getBool("lut3d_tricubic", false) catch return zapi.freeNode(d.node),
         .gamut_constants = .{
             .perceptual_deadzone = @floatCast(mp.getValue(f64, "perceptual_deadzone", 0.3, 0, 1) catch return zapi.freeNode(d.node)),
             .perceptual_strength = @floatCast(mp.getValue(f64, "perceptual_strength", 0.8, 0, 1) catch return zapi.freeNode(d.node)),
@@ -539,7 +539,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
     // cache_frame (vszip's own): keep the frame's linear RGB from the
     // detection or contrast-recovery pass for the output pass (12 bytes a
     // pixel per frame in flight) instead of decoding it twice
-    const cache_frame = (mp.getValue(i64, "cache_frame", 1, 0, 1) catch return zapi.freeNode(d.node)) != 0;
+    const cache_frame = mp.getBool("cache_frame", true) catch return zapi.freeNode(d.node);
     if (cache_frame and (d.window > 0 or d.cfg.contrast_recovery > 0)) d.lin = .init(&d.cfg);
 
     d.vi = vi.*;
@@ -556,7 +556,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
             zapi.freeNode(el);
         } else {
             const ef = evi.format;
-            const el_ok = vapoursynth.vshelper.isConstantVideoFormat(evi) and ef.colorFamily == .YUV and
+            const el_ok = evi.isConstant() and ef.colorFamily == .YUV and
                 ef.sampleType == .Integer and ef.bitsPerSample >= 9 and ef.bitsPerSample <= 16 and
                 ef.subSamplingW <= 1 and ef.subSamplingH <= 1;
             d.cfg.el = if (el_ok) filter.ElGeometry.init(

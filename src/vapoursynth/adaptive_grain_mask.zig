@@ -7,7 +7,6 @@ const filter = @import("../filters/adaptive_grain_mask.zig");
 
 const vapoursynth = vszip.vapoursynth;
 const vs = vapoursynth.vapoursynth4;
-const vsh = vapoursynth.vshelper;
 const ZAPI = vapoursynth.ZAPI;
 
 const allocator = std.heap.c_allocator;
@@ -33,11 +32,11 @@ fn AdaptiveGrainMask(comptime T: type) type {
             } else if (activation_reason == .AllFramesReady) {
                 const src = zapi.initZFrame(d.node, n);
                 defer src.deinit();
-                const dst = src.newVideoFrame3(.{ .format = &d.vi.format });
+                const dst = src.newVideoFrame(.{ .format = &d.vi.format });
 
-                const srcp = src.getReadSlice2(T, 0);
-                const dstp = dst.getWriteSlice2(T, 0);
-                const w, const h, const stride = src.getDimensions2(T, 0);
+                const srcp = src.getReadSlice(T, 0);
+                const dstp = dst.getWriteSlice(T, 0);
+                const w, const h, const stride = src.getDimensions(T, 0).tuple();
 
                 const avg = filter.computeAverage(T, srcp, stride, w, h, d.peak);
                 const temp = filter.calcLumaScaling(avg, d.luma_scaling);
@@ -78,7 +77,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
 
     d.node, const in_vi = map_in.getNodeVi("clip").?;
 
-    if (!vsh.isConstantVideoFormat(in_vi)) {
+    if (!in_vi.isConstant()) {
         map_out.setError(filter_name ++ ": clip must have a constant format and dimensions.");
         zapi.freeNode(d.node);
         return;

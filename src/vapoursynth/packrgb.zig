@@ -26,7 +26,7 @@ fn Pack(comptime is_rgb24: bool) type {
             } else if (activation_reason == .AllFramesReady) {
                 const src = zapi.initZFrame(d.node, n);
                 defer src.deinit();
-                const dst = src.newVideoFrame3(.{ .format = &d.out_vi.format });
+                const dst = src.newVideoFrame(.{ .format = &d.out_vi.format });
 
                 const w: u32 = @intCast(d.out_vi.width);
                 const h: u32 = @intCast(d.out_vi.height);
@@ -36,10 +36,10 @@ fn Pack(comptime is_rgb24: bool) type {
                 // instructions per pixel, ~100% of the filter's kernel time), so
                 // the vector shape is explicit: 8 u32 lanes per iteration.
                 const T = if (is_rgb24) u8 else u16;
-                const srcp = src.getReadSlices2(T);
-                const src_stride = src.getStride2(T, 0);
-                const dst_stride = dst.getStride2(u32, 0);
-                const dstp = dst.getWriteSlice2(u32, 0);
+                const srcp = src.getReadSlices(T);
+                const src_stride = src.getStride(T, 0);
+                const dst_stride = dst.getStride(u32, 0);
+                const dstp = dst.getWriteSlice(u32, 0);
 
                 const shifts = if (is_rgb24) [2]comptime_int{ 8, 16 } else [2]comptime_int{ 10, 20 };
                 const alpha: u32 = if (is_rgb24) 0xFF00_0000 else 0b11 << 30;
