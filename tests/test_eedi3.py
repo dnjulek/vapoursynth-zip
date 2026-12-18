@@ -1,3 +1,4 @@
+import numpy as np
 import pytest
 import vapoursynth as vs
 
@@ -229,6 +230,70 @@ def test_mclip_float_gray_is_converted(grays):
     # a non-8-bit (float) gray mask is converted internally; it must run.
     edge = grays.std.Prewitt().std.Binarize(0.1)
     grays.vszip.EEDI3(field=1, mclip=edge).get_frame(0)
+
+
+@pytest.mark.parametrize("fmt", [vs.YUV420PS, vs.YUV420P16, vs.YUV422PS])
+@pytest.mark.parametrize("horiz", [False, True])
+@pytest.mark.parametrize("dh", [False, True])
+def test_mclip_subsampled_chroma_or_downsample(make_clip, fmt, horiz, dh):
+    # A single full-res Gray mclip drives every plane; subsampled chroma planes
+    # spatially OR-downsample each 2^subsampling_w x 2^subsampling_h luma block
+    # onto the chroma grid (matching vszipvk).
+    src = make_clip(fmt).std.Crop(right=640 - 192, bottom=320 - 128)
+    w, h = src.width, src.height
+    rng = np.random.default_rng(42)
+    m_arr = (rng.random((h, w)) < 0.03).astype(np.uint8) * 255
+    # Put activity exclusively in the bottom-right quadrant too so a buggy
+    # top-left crop would see an all-zero mask on chroma.
+    m_arr[: h // 2, : w // 2] = 0
+
+    m_base = vs.core.std.BlankClip(width=w, height=h, format=vs.GRAY8, length=1, color=[0])
+
+    def fill_luma(n, f):
+        fout = f.copy()
+        np.copyto(np.asarray(fout[0]), m_arr)
+        return fout
+
+    m_luma = vs.core.std.ModifyFrame(m_base, m_base, fill_luma)
+
+    sw = 1 << src.format.subsampling_w
+    sh = 1 << src.format.subsampling_h
+    cw, ch = w // sw, h // sh
+    m_chroma_arr = (m_arr.reshape(ch, sh, cw, sw) != 0).any(axis=(1, 3)).astype(np.uint8) * 255
+    mc_base = vs.core.std.BlankClip(width=cw, height=ch, format=vs.GRAY8, length=1, color=[0])
+
+    def fill_chroma(n, f):
+        fout = f.copy()
+        np.copyto(np.asarray(fout[0]), m_chroma_arr)
+        return fout
+
+    m_chroma = vs.core.std.ModifyFrame(mc_base, mc_base, fill_chroma)
+
+    fn = (lambda c, **kw: c.vszip.EEDI3H(**kw)) if horiz else (lambda c, **kw: c.vszip.EEDI3(**kw))
+    yuv_out = fn(src, field=1, dh=dh, vcheck=2, mclip=m_luma).get_frame(0)
+    for plane in (1, 2):
+        c_plane = vs.core.std.ShufflePlanes(src, planes=plane, colorfamily=vs.GRAY)
+        ref_plane = fn(c_plane, field=1, dh=dh, vcheck=2, mclip=m_chroma).get_frame(0)
+        assert np.array_equal(np.asarray(yuv_out[plane]), np.asarray(ref_plane[0]))
+
+
+@pytest.mark.parametrize("horiz", [False, True])
+def test_odd_chroma_axis_runs_vcheck_on_last_interior_line(make_clip, horiz):
+    # YUV420 with interpolated axis = 10 has chroma axis = 5 (odd): with field=0
+    # and dh=False there are 3 interpolated chroma lines (0, 2, 4), so interior
+    # line 2 has both neighbours (0 and 4) and must be vchecked. With an empty
+    # mclip (dmap=0 everywhere), vcheck replaces interior interpolated lines with
+    # sclip exactly.
+    base = make_clip(vs.YUV420PS)
+    src = base.std.Crop(right=640 - 10, bottom=320 - 64) if horiz else base.std.Crop(right=640 - 64, bottom=320 - 10)
+    sclip = vs.core.std.BlankClip(src, color=[0.25, 0.25, 0.25])
+    mclip = vs.core.std.BlankClip(width=src.width, height=src.height, format=vs.GRAY8, length=1, color=[0])
+    fn = (lambda c, **kw: c.vszip.EEDI3H(**kw)) if horiz else (lambda c, **kw: c.vszip.EEDI3(**kw))
+    out = fn(src, field=0, vcheck=2, sclip=sclip, mclip=mclip).get_frame(0)
+    for plane in (1, 2):
+        arr = np.asarray(out[plane])
+        line = arr[:, 2] if horiz else arr[2, :]
+        assert np.all(line == 0.25)
 
 
 # --- validation / format rejection ------------------------------------------

@@ -100,15 +100,33 @@ fn Filter(comptime T: type) type {
                     break :blk s;
                 };
 
+                // mclip is always a single full-res Gray plane (see createImpl); chroma
+                // planes spatially OR-downsample each 2^subSamplingW x 2^subSamplingH block.
+                const mask_base: ?core.Mask = if (mcp) |m| blk: {
+                    const mp = m.getReadSlice(u8, 0);
+                    const ms = m.getStride(u8, 0);
+                    if (d.k.horizontal) {
+                        transposeBlocked(u8, scratch.maskT, alloc_stride, mp, ms, p0_w, p0_h);
+                        break :blk .{ .data = scratch.maskT, .stride = alloc_stride, .w = p0_h, .h = p0_w };
+                    }
+                    break :blk .{ .data = mp, .stride = ms, .w = p0_w, .h = p0_h };
+                } else null;
+
                 var plane: u32 = 0;
                 while (plane < d.vi.format.numPlanes) : (plane += 1) {
                     const srcp: []const T = src.getReadSlice(T, plane);
                     const dstp: []T = dst.getWriteSlice(T, plane);
                     const scpp: ?[]const T = if (scp) |s| s.getReadSlice(T, plane) else null;
-                    // mclip is always a single Gray plane (see createImpl); the same mask
-                    // drives every processed plane.
-                    const maskp: ?[]const u8 = if (mcp) |m| m.getReadSlice(u8, 0) else null;
-                    const mask_stride: u32 = if (mcp) |m| m.getStride(u8, 0) else 0;
+                    const mask: ?core.Mask = if (mask_base) |mb| blk: {
+                        var m = mb;
+                        if (plane > 0) {
+                            const sw: u5 = @intCast(d.vi.format.subSamplingW);
+                            const sh: u5 = @intCast(d.vi.format.subSamplingH);
+                            m.sub_w = if (d.k.horizontal) sh else sw;
+                            m.sub_h = if (d.k.horizontal) sw else sh;
+                        }
+                        break :blk m;
+                    } else null;
 
                     if (d.k.horizontal) {
                         const src_w: u32, const src_h: u32, const src_stride: u32 = src.getDimensions(T, plane).tuple();
@@ -116,17 +134,12 @@ fn Filter(comptime T: type) type {
                         const dst_stride: u32 = dst.getStride(T, plane);
                         const Lstride: u32 = std.mem.alignForward(u32, src_h, n_vec);
 
-                        // The only strided work: bring src (and mclip/sclip) into
-                        // column-major layout, run the vertical pipeline on contiguous
-                        // columns, then transpose the result back into the dst frame.
+                        // The only strided work: bring src (and sclip) into column-major
+                        // layout, run the vertical pipeline on contiguous columns, then
+                        // transpose the result back into the dst frame.
                         const srcT: []T = @alignCast(std.mem.bytesAsSlice(T, scratch.srcT));
                         const dstT: []T = @alignCast(std.mem.bytesAsSlice(T, scratch.dstT));
                         transposeAny(T, srcT, Lstride, srcp, src_stride, src_w, src_h);
-
-                        const maskT: ?[]const u8 = if (maskp) |mp| blk: {
-                            transposeBlocked(u8, scratch.maskT, Lstride, mp, mask_stride, src_w, src_h);
-                            break :blk scratch.maskT;
-                        } else null;
 
                         const scpT: ?[]const T = if (d.k.vcheck > 0) (if (scpp) |sp| blk: {
                             const scpT_buf: []T = @alignCast(std.mem.bytesAsSlice(T, scratch.scpT));
@@ -135,13 +148,13 @@ fn Filter(comptime T: type) type {
                             break :blk scpT_buf;
                         } else null) else null;
 
-                        processPlane(T, &d.k, scratch, srcT, dstT, scpT, maskT, Lstride, field, src_h, Lstride, src_w, dst_w);
+                        processPlane(T, &d.k, scratch, srcT, dstT, scpT, mask, field, src_h, Lstride, src_w, dst_w);
 
                         transposeAny(T, dstp, dst_stride, dstT, Lstride, src_h, dst_w);
                     } else {
                         const w: u32, const src_h: u32, const stride: u32 = src.getDimensions(T, plane).tuple();
                         const dst_h: u32 = dst.getHeight(plane);
-                        processPlane(T, &d.k, scratch, srcp, dstp, scpp, maskp, mask_stride, field, w, stride, src_h, dst_h);
+                        processPlane(T, &d.k, scratch, srcp, dstp, scpp, mask, field, w, stride, src_h, dst_h);
                     }
                 }
 

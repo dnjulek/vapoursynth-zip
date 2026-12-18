@@ -133,17 +133,33 @@ fn Impl(comptime horizontal: bool) type {
                     defer d.release(entry);
                     const scratch = entry.s;
 
-                    // mclip is always a single Gray plane; it drives every plane.
-                    const mask_plane: ?avs.Plane(u8) = if (mcp) |m| blk: {
+                    // mclip is always a single full-res Gray plane; chroma planes
+                    // spatially OR-downsample each 2^ssw x 2^ssh block onto the chroma grid.
+                    const mask_base: ?core.Mask = if (mcp) |m| blk: {
                         const raw = m.plane(u8, c.AVS_PLANAR_Y);
-                        break :blk try hz.canonical(u8, raw, raw.pitch, &scratch_bufs);
+                        const mask_plane = try hz.canonical(u8, raw, raw.pitch, &scratch_bufs);
+                        const mp = mask_plane.fullSlice();
+                        const ms: u32 = @intCast(mask_plane.stride());
+                        if (horizontal) {
+                            core.transposeBlocked(u8, scratch.maskT, alloc_stride, mp, ms, sp0.width, sp0.height);
+                            break :blk .{ .data = scratch.maskT, .stride = alloc_stride, .w = sp0.height, .h = sp0.width };
+                        }
+                        break :blk .{ .data = mp, .stride = ms, .w = sp0.width, .h = sp0.height };
                     } else null;
-                    const maskp: ?[]const u8 = if (mask_plane) |m| m.fullSlice() else null;
-                    const mask_stride: u32 = if (mask_plane) |m| @intCast(m.stride()) else 0;
 
                     for (0..d.format.color_planes) |plane| {
                         const id = d.format.planeId(plane);
                         const dp = dst.planeMut(T, id);
+                        const mask: ?core.Mask = if (mask_base) |mb| blk: {
+                            var m = mb;
+                            if (plane > 0) {
+                                const sw: u5 = d.format.ssw;
+                                const sh: u5 = d.format.ssh;
+                                m.sub_w = if (horizontal) sh else sw;
+                                m.sub_h = if (horizontal) sw else sh;
+                            }
+                            break :blk m;
+                        } else null;
                         if (horizontal) {
                             const raw = src.plane(T, id);
                             const sp = try hz.canonical(T, raw, raw.pitch, &scratch_bufs);
@@ -155,11 +171,6 @@ fn Impl(comptime horizontal: bool) type {
                             const dstT: []T = @alignCast(std.mem.bytesAsSlice(T, scratch.dstT));
                             core.transposeAny(T, srcT, Lstride, sp.fullSlice(), @intCast(sp.stride()), src_w, src_h);
 
-                            const maskT: ?[]const u8 = if (maskp) |mp| blk: {
-                                core.transposeBlocked(u8, scratch.maskT, Lstride, mp, mask_stride, src_w, src_h);
-                                break :blk scratch.maskT;
-                            } else null;
-
                             const scpT: ?[]const T = if (k.vcheck > 0) (if (scp) |s| blk: {
                                 const sraw = s.plane(T, id);
                                 const scan = try hz.canonical(T, sraw, sraw.pitch, &scratch_bufs);
@@ -168,14 +179,14 @@ fn Impl(comptime horizontal: bool) type {
                                 break :blk scpT_buf;
                             } else null) else null;
 
-                            processPlane(T, k, scratch, srcT, dstT, scpT, maskT, Lstride, field, src_h, Lstride, src_w, dst_w);
+                            processPlane(T, k, scratch, srcT, dstT, scpT, mask, field, src_h, Lstride, src_w, dst_w);
                             core.transposeAny(T, dp.fullSlice(), @intCast(dp.stride()), dstT, Lstride, src_h, dst_w);
                         } else {
                             // One line stride for src, dst and sclip: bring
                             // them to the destination's pitch.
                             const sp = try hz.canonical(T, src.plane(T, id), dp.pitch, &scratch_bufs);
                             const scpp: ?[]const T = if (scp) |s| (try hz.canonical(T, s.plane(T, id), dp.pitch, &scratch_bufs)).fullSlice() else null;
-                            processPlane(T, k, scratch, sp.fullSlice(), dp.fullSlice(), scpp, maskp, mask_stride, field, sp.width, @intCast(dp.stride()), sp.height, dp.height);
+                            processPlane(T, k, scratch, sp.fullSlice(), dp.fullSlice(), scpp, mask, field, sp.width, @intCast(dp.stride()), sp.height, dp.height);
                         }
                     }
 

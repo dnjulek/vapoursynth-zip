@@ -20,6 +20,7 @@ pub const Scratch = struct {
     dmap: []i32 = &.{},
     tline: []align(vec_align) u8 = &.{},
     bmask: []bool = &.{},
+    mask_row: []u8 = &.{},
     block_active: []bool = &.{},
 
     hp3p: []align(vec_align) f32 = &.{},
@@ -126,7 +127,7 @@ pub const Data = struct {
         // beta/gamma/vthresh0/vthresh1 are given on the 8-bit scale. The pipeline
         // runs at the format's native scale: int formats scale the params UP by
         // 1 << (bits - 8) (like eedi3m); float formats normalize them down to
-        // [0, 1] instead. vthresh2 is in direction units — never scaled.
+        // [0, 1] instead. vthresh2 is in direction units â€” never scaled.
         if (!float) {
             const b: u5 = @intCast(bits);
             const scale: f32 = @floatFromInt(@as(u32, 1) << (b - 8));
@@ -334,6 +335,43 @@ pub fn transposeAny(
         transposeF32(dst, dst_stride, src, src_stride, w, h)
     else
         transposeBlocked(T, dst, dst_stride, src, src_stride, w, h);
+}
+
+/// Full-resolution 8-bit mask plane in the working (possibly transposed) orientation.
+/// For subsampled chroma planes (`sub_w > 0` or `sub_h > 0`), each chroma pixel ORs
+/// its spatially aligned `2^sub_w x 2^sub_h` luma block.
+pub const Mask = struct {
+    data: []const u8,
+    stride: u32,
+    w: u32,
+    h: u32,
+    sub_w: u5 = 0,
+    sub_h: u5 = 0,
+};
+
+/// Downsample one working mask row `mrow` from `m` into `dst[0..L]` by OR-ing each
+/// spatially aligned `2^sub_w x 2^sub_h` block (matches `vszipvk`'s `packMaskWord`).
+pub fn downsampleMaskRow(dst: []u8, m: Mask, mrow: u32, L: u32) void {
+    const one: u32 = 1;
+    const ny = one << m.sub_h;
+    const nx = one << m.sub_w;
+    const y0 = mrow << m.sub_h;
+    var x: u32 = 0;
+    while (x < L) : (x += 1) {
+        const x0 = x << m.sub_w;
+        var acc: u8 = 0;
+        var dy: u32 = 0;
+        while (dy < ny) : (dy += 1) {
+            const my = @min(y0 + dy, m.h - 1);
+            const row = m.data[my * m.stride ..];
+            var dx: u32 = 0;
+            while (dx < nx) : (dx += 1) {
+                const mx = @min(x0 + dx, m.w - 1);
+                acc |= row[mx];
+            }
+        }
+        dst[x] = acc;
+    }
 }
 
 pub fn buildBmask(bmask: []bool, maskp: []const u8, w: u32, mdis: u32) void {
@@ -1242,6 +1280,7 @@ pub fn allocScratch(w: u32, stride: u32, n_interp: u32, hp: bool, srcT_rows: u32
     s.dmap = try allocator.alloc(i32, n_interp * stride);
     s.tline = try allocator.alignedAlloc(u8, .fromByteUnits(vec_align), stride * elem_size);
     s.bmask = try allocator.alloc(bool, stride);
+    s.mask_row = try allocator.alloc(u8, w);
     s.block_active = try allocator.alloc(bool, stride / n_vec + 1);
     const hp_len: usize = if (hp) pad_buf_len else 0;
     s.hp3p = try allocator.alignedAlloc(f32, .fromByteUnits(vec_align), hp_len);
@@ -1272,6 +1311,7 @@ pub fn freeScratch(s: *Scratch) void {
     allocator.free(s.dmap);
     allocator.free(s.tline);
     allocator.free(s.bmask);
+    allocator.free(s.mask_row);
     allocator.free(s.block_active);
     allocator.free(s.hp3p);
     allocator.free(s.hp1p);
@@ -1298,8 +1338,7 @@ pub fn processPlane(
     srcl: []const T,
     dstl: []T,
     scpl: ?[]const T,
-    maskl: ?[]const u8,
-    mask_stride: u32,
+    mask: ?Mask,
     field: u8,
     L: u32,
     lstride: u32,
@@ -1307,7 +1346,6 @@ pub fn processPlane(
     n_dst: u32,
 ) void {
     const n_src_i: i32 = @intCast(n_src);
-    const n_interp: u32 = if (d.dh) n_src else n_src / 2;
 
     // Copy the kept field of lines straight across (contiguous in either layout).
     if (d.dh) {
@@ -1344,9 +1382,15 @@ pub fn processPlane(
             fillPaddedRow(T, p3n, srcl[srcCol(d.dh, line_i + 3, n_src_i) * lstride ..][0..L], L);
         }
 
-        const bmask_row: ?[]const bool = if (maskl) |mp| blk: {
+        const bmask_row: ?[]const bool = if (mask) |m| blk: {
             const mrow: u32 = if (d.dh) interp_off else line;
-            buildBmask(scratch.bmask, mp[mrow * mask_stride ..][0..L], L, d.mdis);
+            const row_u8: []const u8 = if (m.sub_w == 0 and m.sub_h == 0)
+                m.data[mrow * m.stride ..][0..L]
+            else row_blk: {
+                downsampleMaskRow(scratch.mask_row, m, mrow, L);
+                break :row_blk scratch.mask_row[0..L];
+            };
+            buildBmask(scratch.bmask, row_u8, L, d.mdis);
             break :blk scratch.bmask[0..L];
         } else null;
 
@@ -1414,6 +1458,6 @@ pub fn processPlane(
 
     if (d.vcheck > 0) {
         const tline: []T = @alignCast(std.mem.bytesAsSlice(T, scratch.tline));
-        vcheckLine(T, srcl, dstl, scpl, scratch.dmap, tline, field, L, n_dst, n_src, lstride, n_interp, d);
+        vcheckLine(T, srcl, dstl, scpl, scratch.dmap, tline, field, L, n_dst, n_src, lstride, interp_off, d);
     }
 }

@@ -121,7 +121,7 @@ fn Inst(comptime T: type) type {
             try bilateral.bilateral(T, s, s, d, 1, 1, 1, 0, false, k);
         }
         fn interp(k: *const eedi3.Data, sc: *eedi3.Scratch, s: []const T, d: []T) void {
-            eedi3.processPlane(T, k, sc, s, d, null, null, 0, 0, 1, 1, 1, 1);
+            eedi3.processPlane(T, k, sc, s, d, null, null, 0, 1, 1, 1, 1);
         }
         fn minMax(s: []const T, k: *planeminmax.Data) !void {
             var sink: Sink = .{};
@@ -173,6 +173,33 @@ fn faultSweep(ctx: anytype, comptime run: fn (@TypeOf(ctx)) anyerror!void) !void
             }
         } else |e| try std.testing.expectEqual(error.OutOfMemory, e);
     }
+}
+
+test "eedi3 downsampleMaskRow ORs 2^sw x 2^sh blocks" {
+    const stride = 10;
+    var buf: [stride * 4]u8 = @splat(0);
+    // Row 0..3, width 8, stride 10 (padding columns 8..9 set to 255 must not leak).
+    for (0..4) |y| {
+        buf[y * stride + 8] = 255;
+        buf[y * stride + 9] = 255;
+    }
+    buf[0 * stride + 1] = 255; // block (0, 0) for 4:2:0
+    buf[3 * stride + 4] = 1; // block (1, 2) for 4:2:0
+    buf[2 * stride + 7] = 128; // block (1, 3) for 4:2:0
+
+    var out420: [4]u8 = undefined;
+    const m420: eedi3.Mask = .{ .data = &buf, .stride = stride, .w = 8, .h = 4, .sub_w = 1, .sub_h = 1 };
+    eedi3.downsampleMaskRow(&out420, m420, 0, 4);
+    try std.testing.expectEqualSlices(bool, &.{ true, false, false, false }, &.{ out420[0] != 0, out420[1] != 0, out420[2] != 0, out420[3] != 0 });
+    eedi3.downsampleMaskRow(&out420, m420, 1, 4);
+    try std.testing.expectEqualSlices(bool, &.{ false, false, true, true }, &.{ out420[0] != 0, out420[1] != 0, out420[2] != 0, out420[3] != 0 });
+
+    var out422: [4]u8 = undefined;
+    const m422: eedi3.Mask = .{ .data = &buf, .stride = stride, .w = 8, .h = 4, .sub_w = 1, .sub_h = 0 };
+    eedi3.downsampleMaskRow(&out422, m422, 2, 4);
+    try std.testing.expectEqualSlices(bool, &.{ false, false, false, true }, &.{ out422[0] != 0, out422[1] != 0, out422[2] != 0, out422[3] != 0 });
+    eedi3.downsampleMaskRow(&out422, m422, 3, 4);
+    try std.testing.expectEqualSlices(bool, &.{ false, false, true, false }, &.{ out422[0] != 0, out422[1] != 0, out422[2] != 0, out422[3] != 0 });
 }
 
 test "eedi3 allocScratch releases partial construction" {
