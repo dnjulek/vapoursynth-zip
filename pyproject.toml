@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling>=1.29.0", "packaging", "ziglang==0.17.0"]
+requires = ["hatchling>=1.29.0", "packaging", "ziglang==0.17.1"]
 build-backend = "hatchling.build"
 
 [project]
@@ -30,6 +30,7 @@ artifacts = [
     "vapoursynth/plugins/vszip/*.so",
     "vapoursynth/plugins/vszip/*.dll",
     "vapoursynth/plugins/vszip/manifest.vs",
+    "vapoursynth/plugins/vszip/nnedi3_weights.bin",
 ]
 
 [tool.hatch.build.targets.wheel.hooks.custom]

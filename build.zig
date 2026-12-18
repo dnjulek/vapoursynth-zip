@@ -19,6 +19,8 @@ pub fn build(b: *std.Build) !void {
     // -Dfilters=NLMeans,Limiter); the rest is never analyzed or compiled.
     const filters = b.option([]const u8, "filters", "Register only these VapourSynth filters (comma-separated; default: all)") orelse "";
     options.addOption([]const u8, "filters", filters);
+    const embed_weights = b.option(bool, "embed_weights", "Embed nnedi3_weights.bin inside vszip instead of installing it alongside (default: false; avszip always embeds)") orelse false;
+    options.addOption(bool, "embed_weights", embed_weights);
 
     const zigimg_dependency = b.dependency("zigimg", .{
         .target = target,
@@ -90,7 +92,15 @@ pub fn build(b: *std.Build) !void {
         }
     }
 
+    if (!embed_weights and build_vs) {
+        const install_dir: std.Build.InstallDir = if (target.result.os.tag == .windows) .bin else .lib;
+        const install_weights = b.addInstallFileWithDir(b.path("src/assets/nnedi3_weights.bin"), install_dir, "nnedi3_weights.bin");
+        b.getInstallStep().dependOn(&install_weights.step);
+    }
+
     // Host-free unit tests: every shared kernel compiles without a host binding.
+    const test_opts = b.addOptions();
+    test_opts.addOptionPath("nnedi3_weights_path", b.path("src/assets/nnedi3_weights.bin"));
     const unit = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/kernel_tests.zig"),
         .target = target,
@@ -98,6 +108,7 @@ pub fn build(b: *std.Build) !void {
     }) });
     unit.root_module.link_libc = true;
     unit.root_module.addImport("zigimg", zigimg_dependency.module("zigimg"));
+    unit.root_module.addOptions("test_opts", test_opts);
     const test_step = b.step("test", "Run host-free kernel tests");
     test_step.dependOn(&b.addRunArtifact(unit).step);
 }

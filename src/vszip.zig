@@ -39,6 +39,7 @@ const modules = .{
     @import("vapoursynth/limiter.zig"),
     @import("vapoursynth/mosquito_nr.zig"),
     @import("vapoursynth/nlmeans.zig"),
+    @import("vapoursynth/nnedi3.zig"),
     @import("vapoursynth/packrgb.zig"),
     @import("vapoursynth/planeaverage.zig"),
     @import("vapoursynth/planeminmax.zig"),

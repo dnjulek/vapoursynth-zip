@@ -1,6 +1,7 @@
 # Enforce LF line endings for all text files so Windows/Linux diffs never churn on CRLF.
 * text=auto eol=lf
 
-# Binary test assets
+# Binary assets
+*.bin binary
 *.png binary
 *.npz binary

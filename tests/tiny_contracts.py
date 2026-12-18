@@ -18,6 +18,8 @@ TINY_CASES = [
     ("EEDI3H", 2, 1, 32, {"field": 1}, 0.25),
     ("EEDI3", 1, 1, 32, {"field": 1, "dh": True}, 0.25),
     ("EEDI3H", 1, 1, 32, {"field": 1, "dh": True}, 0.25),
+    ("NNEDI3", 1, 2, 32, {"field": 1, "pscrn": 2}, 0.25),
+    ("NNEDI3", 1, 1, 32, {"field": 1, "dh": True, "pscrn": 0}, 0.25),
     ("WNNM", 1, 1, 32, {"block_size": 1, "group_size": 1, "radius": 0}, 0.25),
     ("WNNM", 1, 1, 32, {"block_size": 1, "group_size": 1, "radius": 1}, 0.25),
     ("Bilateral", 1, 1, 32, {"sigmaS": [1.0], "sigmaR": [0.02], "algorithm": [1]}, 0.25),

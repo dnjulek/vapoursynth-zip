@@ -2,6 +2,7 @@ import os
 import sys
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -9,6 +10,7 @@ from hatchling.builders.hooks.plugin.interface import BuildHookInterface
 from packaging import tags
 
 library_suffixes = frozenset({'.so', '.dll', '.dylib'})
+library_stems = frozenset({'vszip', 'libvszip'})
 
 cpus = [
     {'cpu': 'x86_64'}, 
@@ -68,8 +70,16 @@ class CustomHook(BuildHookInterface[Any]):
     Custom build hook to compile the Zig project and package the resulting binaries.
     """
 
-    source_dir = Path("zig-out")
     target_dir = Path("vapoursynth/plugins/vszip")
+
+    def _copy_libs(self, source_dir: Path, opt_suffix: str | None = None) -> None:
+        for file_path in source_dir.rglob("*"):
+            if file_path.is_file() and file_path.suffix in library_suffixes and file_path.stem in library_stems:
+                if opt_suffix:
+                    name = file_path.stem + f".{opt_suffix}" + file_path.suffix
+                    shutil.copy2(file_path, Path(self.target_dir, name))
+                else:
+                    shutil.copy2(file_path, self.target_dir)
 
     def initialize(self, version: str, build_data: dict[str, Any]) -> None:
         """
@@ -79,7 +89,8 @@ class CustomHook(BuildHookInterface[Any]):
         # https://hatch.pypa.io/latest/plugins/builder/wheel/#build-data
         build_data["pure_python"] = False
 
-        # Ensure the target directory exists
+        # Ensure the target directory exists and starts clean
+        shutil.rmtree(self.target_dir, ignore_errors=True)
         self.target_dir.mkdir(parents=True, exist_ok=True)
 
         # Cross-compilation support
@@ -96,24 +107,22 @@ class CustomHook(BuildHookInterface[Any]):
 
             build_data["tag"] = f"py3-none-{python_platform_tag}"
 
-            if 'cpus' in target: 
+            if 'cpus' in target:
                 # Build all optimization levels of the library
                 for cpu_spec in target['cpus']:
-                    subprocess.run([sys.executable, "-m", "ziglang", "build", "-Doptimize=fast", f"-Dtarget={zig_target}", f"-Dcpu={cpu_spec['cpu']}"], check=True)
-
-                    for file_path in self.source_dir.rglob("*"):
-                        if file_path.is_file() and file_path.suffix in library_suffixes:
-                            if 'opt_suffix' in cpu_spec:
-                                name = file_path.stem + f".{cpu_spec['opt_suffix']}" + file_path.suffix
-                                shutil.copy2(file_path, Path(self.target_dir, name))
-                            else:
-                                shutil.copy2(file_path, self.target_dir)
+                    with tempfile.TemporaryDirectory() as tmpdir:
+                        subprocess.run(
+                            [sys.executable, "-m", "ziglang", "build", "-Doptimize=fast", f"-Dtarget={zig_target}", f"-Dcpu={cpu_spec['cpu']}", "--prefix", tmpdir],
+                            check=True,
+                        )
+                        self._copy_libs(Path(tmpdir), cpu_spec.get('opt_suffix'))
             else:
-                subprocess.run([sys.executable, "-m", "ziglang", "build", "-Doptimize=fast", f"-Dtarget={zig_target}"], check=True)
-
-                for file_path in self.source_dir.rglob("*"):
-                    if file_path.is_file() and file_path.suffix in library_suffixes:
-                        shutil.copy2(file_path, self.target_dir)
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    subprocess.run(
+                        [sys.executable, "-m", "ziglang", "build", "-Doptimize=fast", f"-Dtarget={zig_target}", "--prefix", tmpdir],
+                        check=True,
+                    )
+                    self._copy_libs(Path(tmpdir))
 
             # Write a manifest to ensure instruction set-based loading works as desired
             # https://github.com/vapoursynth/vapoursynth/discussions/1196
@@ -128,12 +137,15 @@ class CustomHook(BuildHookInterface[Any]):
         else:
             build_data["tag"] = f"py3-none-{next(tags.platform_tags())}"
 
-            subprocess.run([sys.executable, "-m", "ziglang", "build", "-Doptimize=fast"], check=True)
-        
-            # Copy the compiled binaries
-            for file_path in self.source_dir.rglob("*"):
-                if file_path.is_file() and file_path.suffix in library_suffixes:
-                    shutil.copy2(file_path, self.target_dir)
+            with tempfile.TemporaryDirectory() as tmpdir:
+                subprocess.run(
+                    [sys.executable, "-m", "ziglang", "build", "-Doptimize=fast", "--prefix", tmpdir],
+                    check=True,
+                )
+                self._copy_libs(Path(tmpdir))
+
+        # Shared NNEDI3 weights file placed once beside all ISA variants.
+        shutil.copy2(Path("src/assets/nnedi3_weights.bin"), self.target_dir / "nnedi3_weights.bin")
 
 
     def finalize(self, version: str, build_data: dict[str, Any], artifact_path: str) -> None:

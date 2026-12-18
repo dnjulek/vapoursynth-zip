@@ -36,6 +36,8 @@ const kernels = .{
     @import("filters/mosquito_nr.zig"),
     @import("filters/mosquito_nr_float.zig"),
     @import("filters/nlmeans.zig"),
+    @import("filters/nnedi3.zig"),
+    @import("filters/nnedi3_weights.zig"),
     @import("filters/dovi.zig"),
     @import("filters/planeaverage.zig"),
     @import("filters/planeminmax.zig"),
@@ -92,7 +94,9 @@ test "planeaverage matches a scalar oracle with stride padding" {
 const boxblur_ct = @import("filters/boxblur_comptime.zig");
 const bilateral = @import("filters/bilateral.zig");
 const eedi3 = @import("filters/eedi3.zig");
+const nnedi3 = @import("filters/nnedi3.zig");
 const planeminmax = @import("filters/planeminmax.zig");
+const simd = @import("filters/simd.zig");
 
 /// Non-generic wrappers around representative generic kernels. Taking their
 /// address forces semantic analysis of the wrapper bodies, i.e. of each
@@ -123,6 +127,9 @@ fn Inst(comptime T: type) type {
         fn interp(k: *const eedi3.Data, sc: *eedi3.Scratch, s: []const T, d: []T) void {
             eedi3.processPlane(T, k, sc, s, d, null, null, 0, 1, 1, 1, 1);
         }
+        fn nnedi(k: *const nnedi3.Data, sc: *nnedi3.Scratch, s: [*]const T, d: [*]T) void {
+            nnedi3.processPlane(T, k, sc, s, 1, d, 1, 1, 2, 0);
+        }
         fn minMax(s: []const T, k: *planeminmax.Data) !void {
             var sink: Sink = .{};
             try planeminmax.minMax(T, s, 1, &sink, 1, 1, k);
@@ -136,6 +143,7 @@ test "generic kernels instantiate for every plugin sample type" {
         _ = &I.blurPlane;
         _ = &I.bilat;
         _ = &I.interp;
+        _ = &I.nnedi;
         _ = &I.minMax;
         if (T == f32) _ = &I.hvBlur; // CT kernels are float-only in the plugins
         const s: []const T = &.{};
@@ -143,6 +151,7 @@ test "generic kernels instantiate for every plugin sample type" {
         limit_filter.process(T, s, s, s, d, 1, 1, 2);
         limiter.clampSlice(T, d, s, 0, 1);
     }
+    _ = &Inst(f16).nnedi;
 }
 
 // ---------------------------------------------------------------------------
@@ -200,6 +209,79 @@ test "eedi3 downsampleMaskRow ORs 2^sw x 2^sh blocks" {
     try std.testing.expectEqualSlices(bool, &.{ false, false, false, true }, &.{ out422[0] != 0, out422[1] != 0, out422[2] != 0, out422[3] != 0 });
     eedi3.downsampleMaskRow(&out422, m422, 3, 4);
     try std.testing.expectEqualSlices(bool, &.{ false, false, true, false }, &.{ out422[0] != 0, out422[1] != 0, out422[2] != 0, out422[3] != 0 });
+}
+
+test "nnedi3 allocScratch releases partial construction" {
+    for ([_]usize{ 1, 33, 64, 1920 }) |w| {
+        try faultSweep(w, struct {
+            fn run(width: usize) anyerror!void {
+                const s = try nnedi3.allocScratch(width);
+                nnedi3.freeScratch(s);
+            }
+        }.run);
+    }
+}
+
+const test_opts = @import("test_opts");
+
+test "nnedi3 weights cache, SHA-256 verification, and packWeights OOM cleanup" {
+    const path = test_opts.nnedi3_weights_path;
+    var h1 = try nnedi3.weights.acquireFile(path);
+    defer h1.deinit();
+    var h2 = try nnedi3.weights.acquireFile(path);
+    defer h2.deinit();
+    // Both handles share the exact same cached buffer.
+    try std.testing.expectEqual(h1.bytes.ptr, h2.bytes.ptr);
+    try std.testing.expectEqual(nnedi3.weights.expected_weight_bytes, h1.bytes.len);
+
+    // Reject a truncated slice.
+    try std.testing.expectError(error.InvalidWeights, nnedi3.weights.packWeights(h1.bytes[0..1024], .{
+        .nsize = 6,
+        .nns_sel = 1,
+        .qual = 1,
+        .etype = 0,
+        .pscrn = 2,
+        .pixel_half = 0.5,
+    }));
+
+    // Fault-sweep every allocation in Data.init (qual=1 and qual=2).
+    const Ctx = struct { raw: []const u8, qual: i32 };
+    inline for (.{ 1, 2 }) |q| {
+        try faultSweep(Ctx{ .raw = h1.bytes, .qual = q }, struct {
+            fn run(ctx: Ctx) anyerror!void {
+                const k = try nnedi3.Data.init(.{
+                    .field = 1,
+                    .dh = false,
+                    .nsize = 4,
+                    .nns = 0,
+                    .qual = ctx.qual,
+                    .etype = 0,
+                    .pscrn = 2,
+                }, true, 32, ctx.raw);
+                k.deinit();
+            }
+        }.run);
+    }
+}
+
+test "simd roundNearestEvenV and cvtRoundI32 match IEEE ties-to-even" {
+    const inputs = [16]f32{
+        -3.5, -2.5, -1.5, -0.5, -0.49, 0.0,   0.49,    0.5,
+        1.5,  2.5,  3.5,  4.5,  254.5, 255.0, 65534.5, 65535.0,
+    };
+    const want = [16]i32{
+        -4, -2, -2, 0, 0,   0,   0,     0,
+        2,  2,  4,  4, 254, 255, 65534, 65535,
+    };
+    inline for (.{ 4, 8, 16 }) |n| {
+        const v: @Vector(n, f32) = inputs[0..n].*;
+        const rf: [n]f32 = simd.roundNearestEvenV(n, v);
+        const ri: [n]i32 = simd.cvtRoundI32(n, v);
+        for (0..n) |i| {
+            try std.testing.expectEqual(@as(f32, @floatFromInt(want[i])), rf[i]);
+            try std.testing.expectEqual(want[i], ri[i]);
+        }
+    }
 }
 
 test "eedi3 allocScratch releases partial construction" {

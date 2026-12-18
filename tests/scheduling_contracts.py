@@ -15,6 +15,7 @@ SCHEDULE_CASES = [
     ("Deband", "YUV444P16", vs.YUV444P16, 16,
      {"grain": [2.0], "dynamic_grain": True, "seed": 17}),
     ("EEDI3", "YV24", vs.YUV444P8, 8, {"field": 3, "mdis": 4}),
+    ("NNEDI3", "YV24", vs.YUV444P8, 8, {"field": 3, "nsize": 4, "nns": 0}),
     ("WNNM", "RGBPS", vs.RGBS, 32,
      {"sigma": [2.0], "radius": 1, "block_size": 4, "bm_range": 2, "ps_range": 2}),
     ("PlaneAverage", "RGBPS", vs.RGBS, 32, {"exclude": [-1], "planes": [0, 1, 2]}),
@@ -34,7 +35,7 @@ def check_schedule(host, case):
         return host.apply(name, source, **kwargs)
 
     serial, parallel = graph(), graph()
-    count = 10 if name == "EEDI3" else 5
+    count = 10 if name in ("EEDI3", "NNEDI3") else 5
     assert serial.num_frames == parallel.num_frames == count
     expected = [host.frame(serial, n) for n in range(count)]
     order = list(range(count))
@@ -53,7 +54,7 @@ def check_schedule(host, case):
         for p, (a, b) in enumerate(zip(pixels, ref_pixels)):
             assert np.isfinite(a).all(), (name, n, p)
             np.testing.assert_array_equal(a, b, err_msg=f"{name} frame {n} plane {p}")
-        assert props["AuditFrame"] == (n//2 if name == "EEDI3" else n)
+        assert props["AuditFrame"] == (n // 2 if name in ("EEDI3", "NNEDI3") else n)
         for key, value in ref_props.items():
             if key.startswith(("psm", "SSIMULACRA", "XPSNR")):
                 assert props[key] == value, (name, n, key)

@@ -864,7 +864,13 @@ const round_magic: f32 = 12582912.0;
 /// is exact and the conversion never overflows.
 pub inline fn cvtRoundI32(comptime n: comptime_int, v: @Vector(n, f32)) @Vector(n, i32) {
     const V = @Vector(n, i32);
-    if (comptime ((n == 4 and use_avx) or (n == 8 and use_avx) or (n == 16 and use_avx512f))) {
+    if (comptime (n == 16 and use_avx512f)) {
+        return asm ("vcvtps2dq %[v], %[out]"
+            : [out] "=v" (-> V),
+            : [v] "v" (v),
+        );
+    }
+    if (comptime ((n == 4 or n == 8) and use_avx)) {
         return asm ("vcvtps2dq %[v], %[out]"
             : [out] "=x" (-> V),
             : [v] "x" (v),
@@ -879,6 +885,27 @@ pub inline fn cvtRoundI32(comptime n: comptime_int, v: @Vector(n, f32)) @Vector(
     }
     const magic: @Vector(n, f32) = @splat(round_magic);
     return @intFromFloat((v + magic) - magic);
+}
+
+/// Vector twin of roundNearestEven kept in the f32 domain (vrndscaleps on
+/// AVX-512F, VEX vroundps on AVX, magic-number twin elsewhere). Exact for
+/// |v| < 2^22 and never mixes legacy SSE roundss/roundps into AVX loops.
+pub inline fn roundNearestEvenV(comptime n: comptime_int, v: @Vector(n, f32)) @Vector(n, f32) {
+    const V = @Vector(n, f32);
+    if (comptime (n == 16 and use_avx512f)) {
+        return asm ("vrndscaleps $8, %[v], %[out]"
+            : [out] "=v" (-> V),
+            : [v] "v" (v),
+        );
+    }
+    if (comptime ((n == 4 or n == 8) and use_avx)) {
+        return asm ("vroundps $8, %[v], %[out]"
+            : [out] "=x" (-> V),
+            : [v] "x" (v),
+        );
+    }
+    const magic: V = @splat(round_magic);
+    return (v + magic) - magic;
 }
 
 /// Scalar twin of cvtRoundI32 kept in the f32 domain (the error-diffusion
