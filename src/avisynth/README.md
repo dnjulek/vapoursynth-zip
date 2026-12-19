@@ -16,7 +16,7 @@ The AviSynth build is opt-in: a plain `zig build` (what pip/hatch run) builds on
 ```avs
 LoadPlugin("avszip.dll")
 src = LWLibavVideoSource("in.mkv").ConvertBits(16)
-src.avszip_Deband(thr=[2.0], grain=[1.0]).avszip_Limiter(tv_range=true)
+src.avszip_DebandF3K(thr=[2.0], grain=[1.0]).avszip_Limiter(tv_range=true)
 ```
 
 Every function is registered as `avszip_<Filter>`. AviSynth+ also exposes it as `avszip_avszip_<Filter>`, the DLL-basename alias. Parameter docs are vszip's [wiki](https://github.com/dnjulek/vapoursynth-zip/wiki): names, defaults, and ranges are the same. Arrays use AviSynth+ syntax (`planes=[0, 1]`, or a scalar `planes=0`). Every parameter after the first clip is named, so `avszip_EEDI3(field=1)`, `avszip_Dither(bitdepth=8)` and positional calls both work.
@@ -37,7 +37,7 @@ Every function is registered as `avszip_<Filter>`. AviSynth+ also exposes it as 
 | `avszip_CombMask(clip, int "cthresh", int "mthresh", bool "expand", int "metric")` | 8-bit |
 | `avszip_CombMaskMT(clip, int "thY1", int "thY2")` | 8-bit |
 | `avszip_Compress(clip, int "codec", int "qscale", int "quality", int "dc_prec", bool "chroma")` | 8-bit Gray/YUV |
-| `avszip_Deband(clip, int "range", float[] "thr", float[] "grain", int "sample_mode", int "seed", bool "blur_first", bool "dynamic_grain", bool "keep_tv_range", int "random_algo_ref", int "random_algo_grain", float "random_param_ref", float "random_param_grain", float[] "thr1", float[] "thr2", float "angle_boost", float "max_angle")` | <16-bit int is processed at 16 bit, as in vszip |
+| `avszip_DebandF3K(clip, int "range", float[] "thr", float[] "grain", int "sample_mode", int "seed", bool "blur_first", bool "dynamic_grain", bool "keep_tv_range", int "random_algo_ref", int "random_algo_grain", float "random_param_ref", float "random_param_grain", float[] "thr1", float[] "thr2", float "angle_boost", float "max_angle")` | <16-bit int is processed at 16 bit, as in vszip |
 | `avszip_DFTTest(clip, int "ftype", float "sigma", float "sigma2", float "pmin", float "pmax", int "sbsize", int "sosize", int "tbsize", int "swin", int "twin", float "sbeta", float "tbeta", bool "zmean", float "f0beta", float[] "slocation", float[] "ssx", float[] "ssy", float[] "sst", int "ssystem", int[] "planes")` | 8–16-bit int or 32-bit float, 2D/3D temporal |
 | `avszip_Dither(clip, int bitdepth, int "dither_type", int "sample_type", bool "fulls", bool "fulld")` | 12 modes (fmtconv + zimg) |
 | `avszip_EEDI3(clip, int field, bool "dh", float "alpha", float "beta", float "gamma", int "nrad", int "mdis", bool "hp", int "vcheck", float "vthresh0", float "vthresh1", float "vthresh2", clip "sclip", clip "mclip")` | field 2/3 bob: 2× frames and fps |

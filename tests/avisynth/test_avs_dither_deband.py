@@ -65,7 +65,7 @@ DB_FMTS = ["YUV420P16", "YUV444P16", "Y16", "YUV420PS", "Y32", "RGBP16", "YV12",
 ])
 def test_deband(env, fmt, args):
     pair = H.Pair(env, fmt, H.make_frames(fmt, w=96, h=64, n=3, kind="smooth"))
-    a, v = H.run_both(env, pair, "Deband", args)
+    a, v = H.run_both(env, pair, "DebandF3K", args)
     same(a, v)
 
 
@@ -73,7 +73,7 @@ def test_deband(env, fmt, args):
 def test_deband_low_bits_tagged_range(env, full):
     fmt = "YV12"
     pair = H.Pair(env, fmt, H.make_frames(fmt, n=2, kind="smooth"), full_range=full)
-    a, v = H.run_both(env, pair, "Deband", {"grain": [1.0]})
+    a, v = H.run_both(env, pair, "DebandF3K", {"grain": [1.0]})
     same(a, v, props=["_ColorRange"])
 
 
@@ -81,6 +81,6 @@ def test_deband_cropped_input(env):
     fmt = "YUV444P16"
     pair = H.Pair(env, fmt, H.make_frames(fmt, w=100, h=48, n=2, kind="smooth"))
     env.set_clip("src", pair.avs)
-    a = env.eval("src.Crop(6, 0, 80, 0).avszip_Deband(grain=[1.0])")
-    v = H.vszip().Deband(H.core.std.Crop(pair.vs, 6, 14), grain=[1.0])
+    a = env.eval("src.Crop(6, 0, 80, 0).avszip_DebandF3K(grain=[1.0])")
+    v = H.vszip().DebandF3K(H.core.std.Crop(pair.vs, 6, 14), grain=[1.0])
     same(a, v)

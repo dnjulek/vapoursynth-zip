@@ -12,7 +12,7 @@ from contract_oracles import VSHost, pattern
 SCHEDULE_CASES = [
     ("Checkmate", "YV24", vs.YUV444P8, 8, {"tthr2": 8}),
     ("CombMask", "YV24", vs.YUV444P8, 8, {"mthresh": 9}),
-    ("Deband", "YUV444P16", vs.YUV444P16, 16,
+    ("DebandF3K", "YUV444P16", vs.YUV444P16, 16,
      {"grain": [2.0], "dynamic_grain": True, "seed": 17}),
     ("DFTTest", "YV24", vs.YUV444P8, 8, {"tbsize": 3, "sigma": 6.0}),
     ("EEDI3", "YV24", vs.YUV444P8, 8, {"field": 3, "mdis": 4}),

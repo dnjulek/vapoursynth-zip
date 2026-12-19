@@ -20,7 +20,7 @@
 - [CombMask](https://github.com/dnjulek/vapoursynth-zip/wiki/CombMask): Port of CombMask [from AviSynth](http://avisynth.nl/index.php/CombMask).
 - [CombMaskMT](https://github.com/dnjulek/vapoursynth-zip/wiki/CombMaskMT): Port of MTCombMask [from AviSynth](http://avisynth.nl/index.php/MTCombMask).
 - [Compress](https://github.com/dnjulek/vapoursynth-zip/wiki/Compress): Adds MPEG-2 / JPEG compression artifacts (8x8 DCT quantization round-trip).
-- [Deband](https://github.com/dnjulek/vapoursynth-zip/wiki/Deband): A faster version of [neo_f3kdb](https://github.com/HomeOfAviSynthPlusEvolution/neo_f3kdb) with float support.
+- [DebandF3K](https://github.com/dnjulek/vapoursynth-zip/wiki/DebandF3K): A faster version of [neo_f3kdb](https://github.com/HomeOfAviSynthPlusEvolution/neo_f3kdb) with float support.
 - [DFTTest](https://github.com/dnjulek/vapoursynth-zip/wiki/DFTTest): 2D/3D frequency-domain denoiser (pure-Zig SIMD CPU port of [vs-dfttest2](https://github.com/AmusementClub/vs-dfttest2)).
 - [Dither](https://github.com/dnjulek/vapoursynth-zip/wiki/Dither): Bit-depth conversion with dithering, port of [fmtconv](https://gitlab.com/EleonoreMizo/fmtconv/)'s `bitdepth` plus [zimg](https://github.com/sekrit-twc/zimg) modes.
 - [EEDI3](https://github.com/dnjulek/vapoursynth-zip/wiki/EEDI3): Edge-directed interpolation, more than twice as fast as [eedi3m](https://github.com/HomeOfAviSynthPlusEvolution/EEDI3).

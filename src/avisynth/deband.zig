@@ -1,4 +1,4 @@
-//! avszip_Deband(clip, int "range", float[] "thr", float[] "grain", int "sample_mode", int "seed",
+//! avszip_DebandF3K(clip, int "range", float[] "thr", float[] "grain", int "sample_mode", int "seed",
 //!   bool "blur_first", bool "dynamic_grain", bool "keep_tv_range", int "random_algo_ref",
 //!   int "random_algo_grain", float "random_param_ref", float "random_param_grain",
 //!   float[] "thr1", float[] "thr2", float "angle_boost", float "max_angle")
@@ -19,7 +19,7 @@ const filter_float = @import("../filters/deband_float.zig");
 const hz = @import("helper.zig");
 const common = @import("../common.zig");
 
-pub const filter_name = "avszip_Deband";
+pub const filter_name = "avszip_DebandF3K";
 pub const params = "c[range]i[thr]f*[grain]f*[sample_mode]i[seed]i[blur_first]b[dynamic_grain]b[keep_tv_range]b" ++
     "[random_algo_ref]i[random_algo_grain]i[random_param_ref]f[random_param_grain]f[thr1]f*[thr2]f*[angle_boost]f[max_angle]f";
 
@@ -107,7 +107,6 @@ fn selectGetFrame(comptime T: type, mode: Mode, blur_first: bool, add_grain: [3]
         else => unreachable,
     };
 }
-
 
 /// vszip's Maps.getArray: up to `max_len` values, the last one repeating;
 /// `default` when absent.

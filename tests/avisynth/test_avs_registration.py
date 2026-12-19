@@ -13,7 +13,7 @@ from avsrt import AvsError
 NAMES = [
     "Limiter", "PlaneAverage", "PlaneMinMax", "RFS", "BoxBlur", "AdaptiveBinarize", "AdaptiveGrainMask",
     "ColorMap", "CombMask", "CombMaskMT", "LimitFilter", "Compress", "Bilateral", "BilateralDither",
-    "MosquitoNR", "Dither", "Deband", "DFTTest", "Checkmate", "CLAHE", "XPSNR", "SSIMULACRA2", "EEDI3", "EEDI3H", "NNEDI3", "WNNM",
+    "MosquitoNR", "Dither", "DebandF3K", "DFTTest", "Checkmate", "CLAHE", "XPSNR", "SSIMULACRA2", "EEDI3", "EEDI3H", "NNEDI3", "WNNM",
     "NLMeans", "BM3D", "Tonemap", "Butteraugli",
 ]
 

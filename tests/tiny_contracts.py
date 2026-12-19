@@ -26,7 +26,7 @@ TINY_CASES = [
     ("Bilateral", 33, 2, 32, {"sigmaS": [1.0], "sigmaR": [0.02], "algorithm": [1]}, 0.25),
     ("Bilateral", 17, 2, 8, {"sigmaS": [1.0], "sigmaR": [0.02], "algorithm": [1]}, 120),
     ("Bilateral", 1, 3, 32, {"sigmaS": [1.0], "sigmaR": [0.02], "algorithm": [1]}, 0.25),
-    ("Deband", 1, 1, 32, {"thr": [0.0], "grain": [0.0]}, 0.25),
+    ("DebandF3K", 1, 1, 32, {"thr": [0.0], "grain": [0.0]}, 0.25),
     ("DFTTest", 14, 14, 8, {"tbsize": 3}, 120),
     ("DFTTest", 14, 14, 32, {"tbsize": 3}, 0.25),
     ("DFTTest", 28, 28, 32, {"tbsize": 1}, 0.25, "yuv420"),

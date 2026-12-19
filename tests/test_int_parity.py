@@ -213,7 +213,7 @@ def _deband_parity_results(make_clip, family, args):
     results = []
     for bits, fmt in family:
         src = base if fmt == base_fmt else base.resize.Point(format=fmt)
-        results.append((bits, src.vszip.Deband(**args)))
+        results.append((bits, src.vszip.DebandF3K(**args)))
     return results
 
 

@@ -59,8 +59,8 @@ MANIFEST = {
         {"thr": (True, 2.5, 3), "flat": (True, 0.4, 3), "wmin": (True, 0.0, 3), "subspl": (True, 0.0, 3)},
         {},
     ),
-    "Deband": (
-        "c16.vszip.Deband({a})",
+    "DebandF3K": (
+        "c16.vszip.DebandF3K({a})",
         {
             "thr": (True, 0.99, 3),
             "thr1": (True, 0.99, 3),
@@ -383,8 +383,8 @@ def test_rejection_message_names_the_parameter(core):
         clip.vszip.LimitFilter(clip, dark_thr=[float("nan")])
     with pytest.raises(vs.Error, match=r"Bilateral: sigmaS\[2\] value inf is not a finite number"):
         clip.vszip.Bilateral(sigmaS=[3, 3, float("inf")])
-    with pytest.raises(vs.Error, match=r"Deband: max_angle value nan is not a finite number"):
-        clip.vszip.Deband(max_angle=float("nan"))
+    with pytest.raises(vs.Error, match=r"DebandF3K: max_angle value nan is not a finite number"):
+        clip.vszip.DebandF3K(max_angle=float("nan"))
     with pytest.raises(vs.Error, match=r"WNNM: sigma has too many elements \(got 4, max 3\)"):
         clip.resize.Point(format=vs.YUV444PS).vszip.WNNM(sigma=[3, 3, 3, 3])
     # extreme magnitudes print in scientific notation, not as 300 digits

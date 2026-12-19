@@ -266,10 +266,10 @@ def test_deband_low_bit_alpha(env, pt, color, bits):
     frames = _alpha_frames(pt, bits)
     src = env.source(frames, pt)
     env.set_clip("src", src)
-    out = env.eval("src.avszip_Deband(grain=[2.0])")
+    out = env.eval("src.avszip_DebandF3K(grain=[2.0])")
     assert out.pixel_type == src.pixel_type
     pair = H.Pair(env, color, [f[:3] for f in frames])
-    v = H.vszip().Deband(pair.vs, grain=[2.0])
+    v = H.vszip().DebandF3K(pair.vs, grain=[2.0])
     for n, (x, y) in enumerate(zip(out.frames(), H.vs_frames(v))):
         H.compare_planes(x, y, what=f"{pt} frame {n}", planes=range(3))
         assert np.array_equal(x.planes[3], frames[n][3]), f"{pt} frame {n}: alpha changed"

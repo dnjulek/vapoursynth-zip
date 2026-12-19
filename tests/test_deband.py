@@ -59,7 +59,7 @@ CASES = (
 @pytest.mark.parametrize("case", CASES, ids=str)
 def test_golden_cases(golden, make_clip, case):
     src = make_clip(case.fmt, case.geometry)
-    golden.check("deband", case, src.vszip.Deband(**case.args))
+    golden.check("deband_f3k", case, src.vszip.DebandF3K(**case.args))
 
 
 @pytest.fixture(scope="module")
@@ -75,13 +75,13 @@ def banded_f32(banded16):
 
 def test_passthrough_when_disabled(banded16, banded_f32):
     """thr=0 disables debanding, grain=0 disables grain: bit-exact passthrough."""
-    assert_same_clip(banded16.vszip.Deband(thr=0, grain=0), banded16)
-    assert_same_clip(banded_f32.vszip.Deband(thr=0, grain=0), banded_f32)
+    assert_same_clip(banded16.vszip.DebandF3K(thr=0, grain=0), banded16)
+    assert_same_clip(banded_f32.vszip.DebandF3K(thr=0, grain=0), banded_f32)
 
 
 def test_deterministic(banded16):
-    a = banded16.vszip.Deband(thr=48, grain=32, seed=7)
-    b = banded16.vszip.Deband(thr=48, grain=32, seed=7)
+    a = banded16.vszip.DebandF3K(thr=48, grain=32, seed=7)
+    b = banded16.vszip.DebandF3K(thr=48, grain=32, seed=7)
     assert_same_clip(a, b)
 
 
@@ -98,26 +98,26 @@ SAMPLE_MODE_GOLDENS = {
 
 @pytest.mark.parametrize("mode", range(1, 8))
 def test_sample_modes_golden(banded16, mode):
-    out = banded16.vszip.Deband(thr=48, sample_mode=mode, seed=7)
+    out = banded16.vszip.DebandF3K(thr=48, sample_mode=mode, seed=7)
     assert avg(out) == pytest.approx(SAMPLE_MODE_GOLDENS[mode], rel=1e-6)
     assert diff(out, banded16) > 0.0
 
 
 def test_float_golden(banded_f32):
-    out = banded_f32.vszip.Deband(thr=48, sample_mode=2, seed=7)
+    out = banded_f32.vszip.DebandF3K(thr=48, sample_mode=2, seed=7)
     assert avg(out) == pytest.approx(0.4955954249984279, rel=1e-6)
 
 
 def test_grain(banded16):
-    out = banded16.vszip.Deband(thr=0, grain=64, seed=7)
+    out = banded16.vszip.DebandF3K(thr=0, grain=64, seed=7)
     assert avg(out) == pytest.approx(0.48693080666878863, rel=1e-6)
     assert diff(out, banded16) > 0.0
 
 
 def test_dynamic_grain(banded16):
     two = banded16 + banded16  # two identical frames
-    static = two.vszip.Deband(thr=0, grain=64, seed=7, dynamic_grain=False)
-    dynamic = two.vszip.Deband(thr=0, grain=64, seed=7, dynamic_grain=True)
+    static = two.vszip.DebandF3K(thr=0, grain=64, seed=7, dynamic_grain=False)
+    dynamic = two.vszip.DebandF3K(thr=0, grain=64, seed=7, dynamic_grain=True)
     assert diff(static.std.Trim(0, 0), static.std.Trim(1, 1)) == 0.0
     assert diff(dynamic.std.Trim(0, 0), dynamic.std.Trim(1, 1)) > 0.0
 
@@ -127,11 +127,11 @@ def test_keep_tv_range(core):
     hi = core.std.BlankClip(None, 64, 32, vs.YUV420P16, length=1, color=[65000, 64000, 63000])
     lo = core.std.BlankClip(None, 64, 32, vs.YUV420P16, length=1, color=[64500, 63500, 62500])
     src = core.std.StackVertical([hi, lo])  # banding above the TV-range ceiling
-    clamped = src.vszip.Deband(thr=48, seed=7, keep_tv_range=True)
+    clamped = src.vszip.DebandF3K(thr=48, seed=7, keep_tv_range=True)
     assert plane_stats(clamped, plane=0)["PlaneStatsMax"] == 60160
     assert plane_stats(clamped, plane=1)["PlaneStatsMax"] == 61440
     assert plane_stats(clamped, plane=2)["PlaneStatsMax"] == 61440
-    free = src.vszip.Deband(thr=48, seed=7, keep_tv_range=False)
+    free = src.vszip.DebandF3K(thr=48, seed=7, keep_tv_range=False)
     assert plane_stats(free, plane=0)["PlaneStatsMax"] > 60160
 
 
@@ -142,8 +142,8 @@ def test_keep_tv_range_no_effect_on_float(core, fmt):
     bit-identical output with the flag on vs off."""
     color = {vs.YUV444PS: [1.0, 0.0, 0.0], vs.GRAYS: [1.0], vs.RGBS: [1.0, 1.0, 1.0]}[fmt]
     src = core.std.BlankClip(None, 64, 32, fmt, length=1, color=color)
-    on = src.vszip.Deband(thr=48, grain=64, seed=7, keep_tv_range=True)
-    off = src.vszip.Deband(thr=48, grain=64, seed=7, keep_tv_range=False)
+    on = src.vszip.DebandF3K(thr=48, grain=64, seed=7, keep_tv_range=True)
+    off = src.vszip.DebandF3K(thr=48, grain=64, seed=7, keep_tv_range=False)
     assert_same_clip(on, off)
 
 
@@ -155,7 +155,7 @@ def test_float_clamped_to_full_range(core):
     hi = core.std.BlankClip(None, 64, 32, vs.YUV444PS, length=1, color=[1.0, 0.5, 0.5])
     lo = core.std.BlankClip(None, 64, 32, vs.YUV444PS, length=1, color=[0.0, -0.5, -0.5])
     src = core.std.StackVertical([hi, lo])  # both range edges present in one plane
-    out = src.vszip.Deband(thr=48, grain=96, seed=7)
+    out = src.vszip.DebandF3K(thr=48, grain=96, seed=7)
     y, u, v = (plane_stats(out, plane=p) for p in (0, 1, 2))
     assert y["PlaneStatsMin"] == pytest.approx(0.0, abs=1e-9), y
     assert y["PlaneStatsMax"] == pytest.approx(1.0), y
@@ -167,7 +167,7 @@ def test_float_rgb_clamped_to_unit_range(core):
     """RGB float clamps every plane to [0,1] (no chroma planes)."""
     hi = core.std.BlankClip(None, 64, 32, vs.RGBS, length=1, color=[1.0, 1.0, 1.0])
     lo = core.std.BlankClip(None, 64, 32, vs.RGBS, length=1, color=[0.0, 0.0, 0.0])
-    out = core.std.StackVertical([hi, lo]).vszip.Deband(thr=48, grain=96, seed=7)
+    out = core.std.StackVertical([hi, lo]).vszip.DebandF3K(thr=48, grain=96, seed=7)
     for p in (0, 1, 2):
         st = plane_stats(out, plane=p)
         assert st["PlaneStatsMin"] == pytest.approx(0.0, abs=1e-9), (p, st)
@@ -177,14 +177,14 @@ def test_float_rgb_clamped_to_unit_range(core):
 def test_8bit_roundtrip(banded16):
     """Sub-16-bit input is processed at 16 bits and dithered back."""
     src8 = banded16.resize.Point(format=vs.GRAY8)
-    out = src8.vszip.Deband(thr=48, seed=7)
+    out = src8.vszip.DebandF3K(thr=48, seed=7)
     assert out.format.id == vs.GRAY8
     assert avg(out) == pytest.approx(0.4881620902267157, rel=1e-3)
 
 
 def test_random_algos_run(banded16):
     outs = [
-        banded16.vszip.Deband(thr=48, grain=32, seed=7, random_algo_ref=a, random_algo_grain=a)
+        banded16.vszip.DebandF3K(thr=48, grain=32, seed=7, random_algo_ref=a, random_algo_grain=a)
         for a in (0, 1, 2)
     ]
     assert diff(outs[0], outs[1]) > 0.0
@@ -227,13 +227,13 @@ def test_random_algos_run(banded16):
 )
 def test_validation_errors(banded16, args, msg):
     with pytest.raises(vs.Error, match=msg):
-        banded16.vszip.Deband(**args)
+        banded16.vszip.DebandF3K(**args)
 
 
 def test_f16_error(core):
     src = core.std.BlankClip(None, 64, 64, vs.GRAYH, length=1)
     with pytest.raises(vs.Error, match="only 32-bit format is supported when float clip"):
-        src.vszip.Deband()
+        src.vszip.DebandF3K()
 
 
 def test_variable_format_error(core):
@@ -241,12 +241,12 @@ def test_variable_format_error(core):
     b = core.std.BlankClip(None, 64, 64, vs.GRAY8, length=1)
     variable = core.std.Splice([a, b], mismatch=True)
     with pytest.raises(vs.Error, match="clip must have constant format"):
-        variable.vszip.Deband()
+        variable.vszip.DebandF3K()
 
 
 def test_grain_at_limit(core):
     """grain=127 is the largest allowed strength (127 * 257 still fits the
     i16 grain buffer) and must render without issue."""
     src = core.std.BlankClip(None, 64, 64, vs.GRAY16, length=1, color=32768)
-    out = src.vszip.Deband(thr=0, grain=127, seed=7)
+    out = src.vszip.DebandF3K(thr=0, grain=127, seed=7)
     assert diff(out, src) > 0.0
