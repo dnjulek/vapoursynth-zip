@@ -1015,8 +1015,10 @@ pub inline fn minPs(comptime n: comptime_int, v: @Vector(n, f32), bound: @Vector
 
 /// Fused memory-operand signed 16-bit pairwise dot-product accumulate:
 /// `acc[i] += x_bcast[2*i] * wp[vec_idx][2*i] + x_bcast[2*i+1] * wp[vec_idx][2*i+1]`.
-/// Emits `vpdpwssd [mem]` on AVX-512 VNNI, `vpmaddwd [mem] + vpaddd` on AVX2 / AVX-512BW,
-/// `pmaddwd [mem] + paddd` on SSE2, and a portable widening pairwise dot-product elsewhere.
+/// Emits `vpdpwssd [mem]` on AVX-512 VNNI, `vpmaddwd [mem] + vpaddd` on AVX / AVX2 /
+/// AVX-512BW, `pmaddwd [mem] + paddd` on SSE2, and a portable widening pairwise dot-product
+/// elsewhere. Note: `wp` is passed as an address register without a memory clobber/input,
+/// so callers must only use this on immutable buffers (e.g. weights packed once in `create`).
 pub inline fn maddwdMemAcc(
     comptime n: comptime_int,
     comptime vec_idx: comptime_int,
@@ -1049,6 +1051,14 @@ pub inline fn maddwdMemAcc(
         const prod = asm ("vpmaddwd " ++ disp ++ ", %[x], %[out]"
             : [out] "=v" (-> I32V),
             : [x] "v" (x_bcast),
+              [w] "r" (wp),
+        );
+        return acc +% prod;
+    }
+    if (comptime n == 4 and use_avx) {
+        const prod = asm ("vpmaddwd " ++ disp ++ ", %[x], %[out]"
+            : [out] "=x" (-> I32V),
+            : [x] "x" (x_bcast),
               [w] "r" (wp),
         );
         return acc +% prod;

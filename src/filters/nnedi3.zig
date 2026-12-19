@@ -2,11 +2,16 @@
 //!
 //! Two predictor backends sharing the same 6-row ring buffer and wide FP32 prescreener:
 //! - Default (`int16_predictor=true`): Neuron-major `8W×1P` (`cv<=4` sm + el fused)
-//!   overflow-proof 14-bit dynamic INT16-HQ GEMM (`vpmaddwd` on AVX2 / `vpdpwssd` on
+//!   overflow-proof 14-bit dynamic INT16-HQ GEMM (`vpmaddwd` on AVX/AVX2 / `vpdpwssd` on
 //!   AVX-512 VNNI / `pmaddwd` on SSE2), zero input transpose, `B=64` L1D weight reuse.
-//!   ~1.43× faster on QTGMC (`nsize=1, nns=4, qual=2`), ~108 dB vs FP32 in 16-bit.
+//!   ~1.43× faster on QTGMC (`nsize=1, nns=4, qual=2`, ~108 dB vs FP32 in 16-bit), and
+//!   88–104 dB across other INT16 nets. High-sensitivity softmax nets (`nsize=2, nns=4`;
+//!   `nsize∈{3,6}, nns=4, qual=2`; `nsize=3, nns=2, qual=2`) automatically fall back to
+//!   exact FP32 in `Data.init`. Because `epilogueNM` reduces across `V` neuron lanes,
+//!   INT16 output may differ by ±1 LSB u16 (~3e-7 f32) between AVX2 (`V=8`) and AVX-512 (`V=16`).
 //! - Exact FP32 (`int16_predictor=false`): Pixel-major `MR=4 x NR=3*V` FP32 GEMM
-//!   (`gemm_f32_p24x4`), 100% deterministic and byte-identical across AVX2 / AVX-512 / NEON.
+//!   (`gemm_f32_p24x4`), 100% deterministic and byte-identical across FMA targets
+//!   (AVX2 / AVX-512 / NEON).
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -90,6 +95,20 @@ pub const Data = struct {
         return null;
     }
 
+    /// Nets whose softmax weights have high-magnitude near-tied logits requiring >16-bit
+    /// precision: `nsize=2, nns=4` (72.0 dB / 641 LSB u16), `nsize=3, nns=4, qual=2`
+    /// (69.6 dB / 810 LSB u16), `nsize=6, nns=4, qual=2` (76.6 dB / 349 LSB u16), plus
+    /// borderline `nsize=3, nns=2, qual=2` (87.2 dB / 112 LSB u16). Gate them to exact FP32
+    /// at `create()` so every INT16 net stays <= 40 LSB / >= 88 dB in 16-bit.
+    pub fn int16Allowed(nsize: u3, nns_sel: u3, qual: u2) bool {
+        if (nns_sel == 4) {
+            if (nsize == 2) return false;
+            if ((nsize == 3 or nsize == 6) and qual >= 2) return false;
+        }
+        if (nns_sel == 2 and nsize == 3 and qual >= 2) return false;
+        return true;
+    }
+
     pub fn init(a: Args, is_float: bool, bits: u32, raw_weights: []const u8) error{ InvalidWeights, OutOfMemory }!Data {
         const peak_u: u32 = if (is_float) 0 else (@as(u32, 1) << @intCast(bits)) - 1;
         const peak_f: f32 = @floatFromInt(peak_u);
@@ -100,6 +119,7 @@ pub const Data = struct {
         const qual: u2 = @intCast(a.qual);
         const etype: u1 = @intCast(a.etype);
         const pscrn: u3 = @intCast(a.pscrn);
+        const use_int16 = a.int16_predictor and int16Allowed(nsize, nns_sel, qual);
 
         const pw = try weights.packWeights(raw_weights, .{
             .nsize = nsize,
@@ -108,7 +128,7 @@ pub const Data = struct {
             .etype = etype,
             .pscrn = pscrn,
             .pixel_half = pixel_half,
-            .int16_predictor = a.int16_predictor,
+            .int16_predictor = use_int16,
             .vec_lanes = V,
         });
 
@@ -120,7 +140,7 @@ pub const Data = struct {
             .qual = qual,
             .etype = etype,
             .pscrn = pscrn,
-            .int16_predictor = a.int16_predictor,
+            .int16_predictor = use_int16,
             .peak_f = peak_f,
             .pw = pw,
         };
@@ -942,8 +962,12 @@ noinline fn runNMChunkI16(
 noinline fn predictI16NM8(s: *Scratch, d: *const Data, n_px: usize) void {
     const nns = d.nns();
     const total_n = 2 * nns;
-    const fs_half = d.fs() / 2;
+    const fs = d.fs();
+    const fs_half = fs / 2;
     const qual: usize = d.qual;
+    std.debug.assert(n_px <= NM_BATCH);
+    std.debug.assert(nns % V == 0 and fs % V == 0 and (fs_half & 1) == 0);
+    std.debug.assert(d.pw.w_nm8_i16.len == qual * total_n * fs);
     const nvh = nns / V;
     const w_all: [*]const I16V = @ptrCast(@alignCast(d.pw.w_nm8_i16.ptr));
 
@@ -999,12 +1023,14 @@ inline fn pushPixelNM(
     dst_ptr: *T,
 ) bool {
     const p = s.count;
+    std.debug.assert(p < NM_BATCH);
     const fs = xdim * ydim;
     const st = extractAnchorWindow(true, rows_y, x, xdim, ydim, &s.x_tmp_u);
     s.means[p] = st.mean;
     s.sds[p] = st.sd;
     s.dst_ptrs[p] = @ptrCast(dst_ptr);
     var sc_f: f32 = 0.0;
+    // When sd > 0, max(|x_norm|) >= RMS(x_norm) == 1, so this guards flat (sd == 0) and non-finite windows.
     if (st.max_abs_xn > 1e-6 and std.math.isFinite(st.max_abs_xn)) {
         sc_f = st.inv_std * (16383.0 / st.max_abs_xn);
         s.x_inv_sc[p] = st.max_abs_xn / 16383.0;

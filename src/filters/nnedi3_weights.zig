@@ -1,7 +1,8 @@
 //! Host-free NNEDI3 binary weight loader, SHA-256 verifier, process-wide raw
-//! cache (for external `nnedi3_weights.bin`), and FP32 SIMD layout packer.
+//! cache (for external `nnedi3_weights.bin`), and SIMD layout packer (INT16-HQ / FP32).
 
 const std = @import("std");
+const builtin = @import("builtin");
 const common = @import("../common.zig");
 
 const allocator = common.kernel_allocator;
@@ -35,7 +36,7 @@ pub const PackParams = struct {
     pscrn: u3,
     pixel_half: f64,
     int16_predictor: bool = true,
-    vec_lanes: usize = 8,
+    vec_lanes: usize,
 };
 
 pub const PrescreenerOld = struct {
@@ -364,6 +365,9 @@ pub fn packWeights(raw_weights: []const u8, p: PackParams) error{ InvalidWeights
         defer allocator.free(sw_hq);
 
         const vl = p.vec_lanes;
+        std.debug.assert(nns % vl == 0);
+        std.debug.assert(fs % vl == 0);
+        std.debug.assert((fs / 2) % 2 == 0);
         const nvh = nns / vl;
         // Overflow-proof 14-bit bound: |x_q[k]| <= 16383 and sum_k |w_q[k]| <= 131071
         // guarantees |sum_k w_q[k] * x_q[k]| <= 16383 * 131071 = 2.1473e9 < INT32_MAX.
@@ -399,6 +403,20 @@ pub fn packWeights(raw_weights: []const u8, p: PackParams) error{ InvalidWeights
                 sw_hq[nns + nn] = @min(wq_max_hq / max_el, (l1_limit_hq - @as(f64, @floatFromInt(fs))) / l1_el);
                 q_sc[nn] = @floatCast(1.0 / sw_hq[nn]);
                 q_sc[nns + nn] = @floatCast(1.0 / sw_hq[nns + nn]);
+
+                // Verify the overflow proof directly on the quantized integers in safe builds.
+                if (comptime builtin.mode.runtimeSafety()) {
+                    var sum_sm: u64 = 0;
+                    var sum_el: u64 = 0;
+                    for (0..fs) |k| {
+                        const qws: i32 = @intFromFloat(@round(@as(f64, sm[nn * fs + k]) * log2e * sw_hq[nn]));
+                        const qwe: i32 = @intFromFloat(@round(@as(f64, el[nn * fs + k]) * sw_hq[nns + nn]));
+                        std.debug.assert(@abs(qws) <= 16383 and @abs(qwe) <= 16383);
+                        sum_sm += @abs(qws);
+                        sum_el += @abs(qwe);
+                    }
+                    std.debug.assert(sum_sm <= 131071 and sum_el <= 131071);
+                }
             }
 
             var out_i: usize = 0;

@@ -250,25 +250,29 @@ test "nnedi3 weights cache, SHA-256 verification, and packWeights OOM cleanup" {
         .etype = 0,
         .pscrn = 2,
         .pixel_half = 0.5,
+        .vec_lanes = nnedi3.V,
     }));
 
-    // Fault-sweep every allocation in Data.init (qual=1 and qual=2).
-    const Ctx = struct { raw: []const u8, qual: i32 };
-    inline for (.{ 1, 2 }) |q| {
-        try faultSweep(Ctx{ .raw = h1.bytes, .qual = q }, struct {
-            fn run(ctx: Ctx) anyerror!void {
-                const k = try nnedi3.Data.init(.{
-                    .field = 1,
-                    .dh = false,
-                    .nsize = 4,
-                    .nns = 0,
-                    .qual = ctx.qual,
-                    .etype = 0,
-                    .pscrn = 2,
-                }, true, 32, ctx.raw);
-                k.deinit();
-            }
-        }.run);
+    // Fault-sweep every allocation in Data.init (qual=1 and qual=2, INT16 and FP32).
+    const Ctx = struct { raw: []const u8, qual: i32, i16_pred: bool };
+    inline for (.{ true, false }) |i16_pred| {
+        inline for (.{ 1, 2 }) |q| {
+            try faultSweep(Ctx{ .raw = h1.bytes, .qual = q, .i16_pred = i16_pred }, struct {
+                fn run(ctx: Ctx) anyerror!void {
+                    const k = try nnedi3.Data.init(.{
+                        .field = 1,
+                        .dh = false,
+                        .nsize = 4,
+                        .nns = 0,
+                        .qual = ctx.qual,
+                        .etype = 0,
+                        .pscrn = 2,
+                        .int16_predictor = ctx.i16_pred,
+                    }, true, 32, ctx.raw);
+                    k.deinit();
+                }
+            }.run);
+        }
     }
 }
 

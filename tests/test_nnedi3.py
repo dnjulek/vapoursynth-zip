@@ -145,11 +145,11 @@ def test_stride_handling_and_narrow_widths(grays):
             assert np.isfinite(arr).all()
 
 
-# Exact plane SHA-256 hashes across widths that exercise both vector and scalar
-# tails (w % 64 != 0: 96, 100, 160, 1450) and all prescreener paths (pscrn 1/2/4).
-# Must remain byte-identical across FMA targets (AVX2 haswell/x86_64_v3,
-# AVX-512 znver4-sse4a/x86_64_v4, and AArch64 NEON; excludes non-FMA SSE2).
-_XISA_HASHES = {
+# Exact FP32 plane SHA-256 hashes across widths that exercise both vector and
+# scalar tails (w % 64 != 0: 96, 100, 160, 1450) and all prescreener paths.
+# FMA targets (AVX2 haswell/x86_64_v3, AVX-512 znver4-sse4a/x86_64_v4, NEON)
+# share one exact digest set; non-FMA x86_64 (SSE2) has its own deterministic set.
+_XISA_HASHES_FMA = {
     ("f32", 96, 1): "462b3b66c515e5df41970539799f10cf0d0ba6e5e76d3e84d7140943c799d98a",
     ("f32", 96, 2): "d482357b956be394265e677edcf85b78c034da41ebb7838f2fd091a923de4b1b",
     ("f32", 96, 4): "dae554f2025ae45819207b81d653c02595fad57963150a79bcd540969f1f6f48",
@@ -176,6 +176,33 @@ _XISA_HASHES = {
     ("u16", 1450, 4): "e46c087f287716c59c1b53ab0df58b9ba70b00c2be9ee229b8d9e59634202f1c",
 }
 
+_XISA_HASHES_NO_FMA = {
+    ("f32", 96, 1): "675ea34d0fc6a5d10e5111b8982758533613381559b5d0b1393b3f64adfc3695",
+    ("f32", 96, 2): "60a4983cefbfee3f4febeb9928a27574b41f04dd7a5af8efe89c0cdbea0790b9",
+    ("f32", 96, 4): "10b3c5ade7649d3077c44405fe7880a357d200cab6090d414b7f16866c232dde",
+    ("u16", 96, 1): "43c9aac6a164a25389bb2b85f6a9641756afc53f07735ea70cb03e956597bed9",
+    ("u16", 96, 2): "e3b3922de845abc21e93d407ac43154d5a707b435fd10f1fb379b6b3f639dab9",
+    ("u16", 96, 4): "50935d86006ce6964f65289d582e5a93a33b07f70f1ff8f7a62f8f156d379850",
+    ("f32", 100, 1): "78918e57cf677263e3b24c0190252814543836fef8d0294d667d9835023f55e3",
+    ("f32", 100, 2): "e00048725bd6899f032c2ac883af88ca008899ee2b4b1ada98c12b383dba73ff",
+    ("f32", 100, 4): "35849c24c3fd3ea7efbb2a41827bc90533f63c1f99c4673393bc1de15bad36bd",
+    ("u16", 100, 1): "562c4eb76f3d1445dbdcea9892a4e5b70706c35eabd4f8ef9cc9a3a480dd65ac",
+    ("u16", 100, 2): "7ec97265ff7dde922bf5f7f2078878e411fc8577af26f1a85cc54108aac012ee",
+    ("u16", 100, 4): "c1062e113883e5f192a253b27a7b480c00c082ab2a1e870d6f0be3f2631f67fc",
+    ("f32", 160, 1): "32c4f7d5a80879b33efbf4ea7a3023bfb016133e990ef083d9529095ebf81f62",
+    ("f32", 160, 2): "cb012120980111e3b938e8561793395d462c5e8b8c67aedf90fc78a224e47509",
+    ("f32", 160, 4): "aec2ddbf2bae34d9956353a33d416ec43bf26c55233498ae50b487076082e376",
+    ("u16", 160, 1): "503050f21c7a563bf46b0c6482c23cd30e608215ccae8f8af870d3673dd23e32",
+    ("u16", 160, 2): "4656a8f70a7255240d3419e9e1e0ae05c83bfe9fa8cbd224f555035e94bd0275",
+    ("u16", 160, 4): "cdaa8de716c8015150da22183984d9836b866eaac6f8423dcc4c3ada456b465f",
+    ("f32", 1450, 1): "b84144916bd48832a77b469def0d2237e7a1e040240ff39ba0402b34d3a3a964",
+    ("f32", 1450, 2): "026bf5bc8ac7bbc35d0ebcf62440ec635b16980891d0ff0ff83c8e3de196a90f",
+    ("f32", 1450, 4): "7c17ea9bea6aa6deb82544f755749e4d0fab1552a0cc0d676b82ca57fd087b5d",
+    ("u16", 1450, 1): "21aea1ddc2b031bae7326b1c0e38ee7439b2de089fe74a15a5def1be1ba0a545",
+    ("u16", 1450, 2): "ddbfd4d6aecaf6f528ffdc40b21a3cec1f889ce4109ab43cedf9581773f99967",
+    ("u16", 1450, 4): "3308bc8b73dae2ff4fddedfe69c1600ed4e7ab8930c17194fe3bd7599704cb4b",
+}
+
 
 def _make_xisa_clip(core: vs.Core, fmt_name: str, w: int, h: int = 48) -> vs.VideoNode:
     y, x = np.mgrid[0:h, 0:w].astype(np.float64)
@@ -200,13 +227,59 @@ def _make_xisa_clip(core: vs.Core, fmt_name: str, w: int, h: int = 48) -> vs.Vid
     return base.std.ModifyFrame(base, _fill)
 
 
-@pytest.mark.parametrize("key,expected", sorted(_XISA_HASHES.items()))
-def test_byte_exact_cross_isa_hashes(core, key, expected):
+@pytest.fixture(scope="module")
+def xisa_expected(core):
+    """Select one consistent FP32 digest table for the loaded build (FMA vs non-FMA SSE2)."""
+    probe = ("f32", 96, 1)
+    src = _make_xisa_clip(core, *probe[:2])
+    out = src.vszip.NNEDI3(field=1, pscrn=probe[2], int16_predictor=False).get_frame(0)
+    digest = hashlib.sha256(np.ascontiguousarray(np.asarray(out[0])).tobytes()).hexdigest()
+    return _XISA_HASHES_NO_FMA if digest == _XISA_HASHES_NO_FMA[probe] else _XISA_HASHES_FMA
+
+
+@pytest.mark.parametrize("key", sorted(_XISA_HASHES_FMA.keys()))
+def test_byte_exact_cross_isa_hashes(core, xisa_expected, key):
     fmt_name, w, pscrn = key
     src = _make_xisa_clip(core, fmt_name, w)
     out = src.vszip.NNEDI3(field=1, pscrn=pscrn, int16_predictor=False).get_frame(0)
     digest = hashlib.sha256(np.ascontiguousarray(np.asarray(out[0])).tobytes()).hexdigest()
-    assert digest == expected
+    assert digest == xisa_expected[key]
+
+
+_FP32_FALLBACK_NETS = {
+    (2, 4, 1),
+    (2, 4, 2),
+    (3, 4, 2),
+    (6, 4, 2),
+    (3, 2, 2),
+}
+
+
+def test_all_nets_int16_precision_envelope(make_clip):
+    # Sweep all 70 (nsize x nns x qual) nets on a textured 16-bit crop with pscrn=0
+    # so every interpolated pixel goes through the predictor.
+    src = make_clip(vs.GRAY16).std.CropAbs(width=96, height=48, left=80, top=60)
+    for nsize in range(7):
+        for nns in range(5):
+            for qual in (1, 2):
+                a = np.asarray(
+                    src.vszip.NNEDI3(field=1, nsize=nsize, nns=nns, qual=qual, pscrn=0, int16_predictor=True).get_frame(0)[0],
+                    dtype=np.int32,
+                )
+                b = np.asarray(
+                    src.vszip.NNEDI3(field=1, nsize=nsize, nns=nns, qual=qual, pscrn=0, int16_predictor=False).get_frame(0)[0],
+                    dtype=np.int32,
+                )
+                diff_abs = np.abs(a - b)
+                max_d = int(diff_abs.max())
+                if (nsize, nns, qual) in _FP32_FALLBACK_NETS:
+                    assert max_d == 0, f"expected FP32 fallback for nsize={nsize} nns={nns} qual={qual}, got max={max_d}"
+                else:
+                    assert max_d <= 64, f"nsize={nsize} nns={nns} qual={qual}: max={max_d} > 64"
+                    mse = float(np.mean(diff_abs.astype(np.float64) ** 2))
+                    if mse > 0.0:
+                        psnr = 10.0 * np.log10((65535.0 ** 2) / mse)
+                        assert psnr >= 85.0, f"nsize={nsize} nns={nns} qual={qual}: PSNR={psnr:.2f} dB < 85"
 
 
 @pytest.mark.parametrize(
