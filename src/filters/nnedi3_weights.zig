@@ -34,6 +34,8 @@ pub const PackParams = struct {
     etype: u1,
     pscrn: u3,
     pixel_half: f64,
+    int16_predictor: bool = true,
+    vec_lanes: usize = 8,
 };
 
 pub const PrescreenerOld = struct {
@@ -52,19 +54,27 @@ pub const PrescreenerNew = struct {
     bias_l1: [4]f32,
 };
 
-/// Packed FP32 weights for one filter instance (built once in `create`).
+/// Packed predictor weights for one filter instance (built once in `create`).
+/// Allocates only the selected path (`w_nm8_i16` + `w_scale_hq` when `int16_predictor=true`,
+/// or `w_m4_f32` when `int16_predictor=false`).
 pub const PackedWeights = struct {
     ps_old: PrescreenerOld = undefined,
     ps_new: PrescreenerNew = undefined,
     /// Per-qual biases: `[qual][2*N]` where `[0..N]` = softmax * log2(e), `[N..2*N]` = elliott.
     bias_f32: []align(64) f32 = &.{},
-    /// Pixel-major MR=4 paired (softmax * log2(e), elliott) for fused zero-stack epilogue:
-    /// `[qual][N/4][2][fs][4]`.
+    /// Pixel-major MR=4 paired (softmax * log2(e), elliott) for FP32 GEMM: `[qual][N/4][2][fs][4]`.
     w_m4_f32: []align(64) f32 = &.{},
+    /// Neuron-major 8W×1P overflow-proof 14-bit INT16-HQ weights:
+    /// `[qual][chunks of cv<=4][fs/2][2*cv][2*V] i16` (paired k, k+1 per neuron lane).
+    w_nm8_i16: []align(64) i16 = &.{},
+    /// Per-neuron dequantization scales for `w_nm8_i16`: `[qual][2*N]`.
+    w_scale_hq: []align(64) f32 = &.{},
 
     pub fn deinit(self: *const PackedWeights) void {
         allocator.free(self.bias_f32);
         allocator.free(self.w_m4_f32);
+        allocator.free(self.w_nm8_i16);
+        allocator.free(self.w_scale_hq);
     }
 };
 
@@ -342,10 +352,95 @@ pub fn packWeights(raw_weights: []const u8, p: PackParams) error{ InvalidWeights
 
     const bias_f32 = try allocator.alignedAlloc(f32, .@"64", num_q * total_n);
     errdefer allocator.free(bias_f32);
+
+    const log2e: f64 = std.math.log2e;
+
+    if (p.int16_predictor) {
+        const w_nm8_i16 = try allocator.alignedAlloc(i16, .@"64", num_q * total_n * fs);
+        errdefer allocator.free(w_nm8_i16);
+        const w_scale_hq = try allocator.alignedAlloc(f32, .@"64", num_q * total_n);
+        errdefer allocator.free(w_scale_hq);
+        const sw_hq = try allocator.alloc(f64, total_n);
+        defer allocator.free(sw_hq);
+
+        const vl = p.vec_lanes;
+        const nvh = nns / vl;
+        // Overflow-proof 14-bit bound: |x_q[k]| <= 16383 and sum_k |w_q[k]| <= 131071
+        // guarantees |sum_k w_q[k] * x_q[k]| <= 16383 * 131071 = 2.1473e9 < INT32_MAX.
+        const wq_max_hq: f64 = 16383.0;
+        const l1_limit_hq: f64 = 131071.0;
+
+        for (0..num_q) |q| {
+            const sm = if (q != 0) model.softmax_q2 else model.softmax_q1;
+            const el = if (q != 0) model.elliott_q2 else model.elliott_q1;
+            const sm_b = if (q != 0) model.softmax_bias_q2 else model.softmax_bias_q1;
+            const el_b = if (q != 0) model.elliott_bias_q2 else model.elliott_bias_q1;
+
+            const q_bias = bias_f32[q * total_n ..][0..total_n];
+            const q_sc = w_scale_hq[q * total_n ..][0..total_n];
+            const q_nm = w_nm8_i16[q * total_n * fs ..][0 .. total_n * fs];
+
+            for (0..nns) |nn| {
+                q_bias[nn] = @floatCast(@as(f64, sm_b[nn]) * log2e);
+                q_bias[nns + nn] = el_b[nn];
+                var max_sm: f64 = 1e-12;
+                var max_el: f64 = 1e-12;
+                var l1_sm: f64 = 1e-12;
+                var l1_el: f64 = 1e-12;
+                for (0..fs) |k| {
+                    const sv = @abs(@as(f64, sm[nn * fs + k]) * log2e);
+                    const ev = @abs(@as(f64, el[nn * fs + k]));
+                    max_sm = @max(max_sm, sv);
+                    max_el = @max(max_el, ev);
+                    l1_sm += sv;
+                    l1_el += ev;
+                }
+                sw_hq[nn] = @min(wq_max_hq / max_sm, (l1_limit_hq - @as(f64, @floatFromInt(fs))) / l1_sm);
+                sw_hq[nns + nn] = @min(wq_max_hq / max_el, (l1_limit_hq - @as(f64, @floatFromInt(fs))) / l1_el);
+                q_sc[nn] = @floatCast(1.0 / sw_hq[nn]);
+                q_sc[nns + nn] = @floatCast(1.0 / sw_hq[nns + nn]);
+            }
+
+            var out_i: usize = 0;
+            var v0: usize = 0;
+            while (v0 < nvh) {
+                const cv = @min(@as(usize, 4), nvh - v0);
+                for (0..fs / 2) |kp| {
+                    const k0 = kp * 2;
+                    const k1 = kp * 2 + 1;
+                    for (0..cv) |c| {
+                        for (0..vl) |lane| {
+                            const nn = (v0 + c) * vl + lane;
+                            q_nm[out_i + 2 * lane + 0] = @intFromFloat(@round(@as(f64, sm[nn * fs + k0]) * log2e * sw_hq[nn]));
+                            q_nm[out_i + 2 * lane + 1] = @intFromFloat(@round(@as(f64, sm[nn * fs + k1]) * log2e * sw_hq[nn]));
+                        }
+                        out_i += 2 * vl;
+                    }
+                    for (0..cv) |c| {
+                        for (0..vl) |lane| {
+                            const nn = (v0 + c) * vl + lane;
+                            q_nm[out_i + 2 * lane + 0] = @intFromFloat(@round(@as(f64, el[nn * fs + k0]) * sw_hq[nns + nn]));
+                            q_nm[out_i + 2 * lane + 1] = @intFromFloat(@round(@as(f64, el[nn * fs + k1]) * sw_hq[nns + nn]));
+                        }
+                        out_i += 2 * vl;
+                    }
+                }
+                v0 += cv;
+            }
+        }
+
+        return .{
+            .ps_old = ps_old,
+            .ps_new = ps_new,
+            .bias_f32 = bias_f32,
+            .w_nm8_i16 = w_nm8_i16,
+            .w_scale_hq = w_scale_hq,
+        };
+    }
+
     const w_m4_f32 = try allocator.alignedAlloc(f32, .@"64", num_q * total_n * fs);
     errdefer allocator.free(w_m4_f32);
 
-    const log2e: f64 = std.math.log2e;
     const n_blk4_half = nns / 4;
     for (0..num_q) |q| {
         const sm = if (q != 0) model.softmax_q2 else model.softmax_q1;

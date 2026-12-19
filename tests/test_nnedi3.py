@@ -7,10 +7,9 @@ import vapoursynth as vs
 from golden import Case, grid, sweep
 from helpers import assert_same_clip, diff, max_abs_diff, repack
 
-# NNEDI3 (unified FP32 CPU pipeline matching znedi3 and vszipvk).
+# NNEDI3 (default overflow-proof 14-bit INT16-HQ predictor, opt-out to exact
+# FP32 via int16_predictor=False matching znedi3 and vszipvk).
 # Supports constant 8-16 bit integer, f16, and f32 across Gray/YUV/RGB.
-# All math is deterministic (anchor-centered extraction, poly5_div exp2,
-# exact IEEE division), so goldens are stable across AVX2/AVX-512.
 FLOAT_FMTS = [vs.GRAYS, vs.GRAYH, vs.YUV420PS, vs.YUV444PS, vs.RGBS]
 INT_FMTS = [vs.GRAY8, vs.GRAY16, vs.YUV420P10, vs.RGB24]
 
@@ -27,6 +26,7 @@ CASES = (
             + grid(qual=[2])
             + grid(etype=[1])
             + grid(pscrn=[0, 1, 3, 4])
+            + grid(int16_predictor=[False])
         ),
     )
     + [
@@ -34,6 +34,7 @@ CASES = (
         Case(vs.YUV420PS, args=dict(field=3)),
         Case(vs.YUV420PS, args=dict(field=1, planes=[0])),
         Case(vs.GRAYS, args=dict(field=1, nsize=4, nns=4, qual=2, pscrn=0)),
+        Case(vs.GRAYS, args=dict(field=1, nsize=1, nns=4, qual=2, pscrn=4)),
     ]
     + sweep(
         base_fmt=vs.GRAY8,
@@ -44,6 +45,7 @@ CASES = (
             + grid(pscrn=[0, 1, 4])
             + grid(qual=[2])
             + grid(nsize=[0, 4], nns=[0, 2])
+            + grid(int16_predictor=[False])
         ),
     )
     + [Case(vs.GRAY16, args=dict(field=2))]
@@ -63,7 +65,14 @@ def yuv420(make_clip):
 @pytest.mark.parametrize("case", CASES, ids=str)
 def test_golden_nnedi3(golden, make_clip, case):
     src = make_clip(case.fmt, case.geometry)
-    golden.check("nnedi3", case, src.vszip.NNEDI3(**case.args))
+    is_float = vs.core.get_video_format(case.fmt).sample_type == vs.FLOAT
+    golden.check(
+        "nnedi3",
+        case,
+        src.vszip.NNEDI3(**case.args),
+        extrema_abs=1e-5 if is_float else 1,
+        avg_abs=1e-7,
+    )
 
 
 # --- behavioral contract ----------------------------------------------------
@@ -195,43 +204,98 @@ def _make_xisa_clip(core: vs.Core, fmt_name: str, w: int, h: int = 48) -> vs.Vid
 def test_byte_exact_cross_isa_hashes(core, key, expected):
     fmt_name, w, pscrn = key
     src = _make_xisa_clip(core, fmt_name, w)
-    out = src.vszip.NNEDI3(field=1, pscrn=pscrn).get_frame(0)
+    out = src.vszip.NNEDI3(field=1, pscrn=pscrn, int16_predictor=False).get_frame(0)
     digest = hashlib.sha256(np.ascontiguousarray(np.asarray(out[0])).tobytes()).hexdigest()
     assert digest == expected
+
+
+@pytest.mark.parametrize(
+    "fmt,kwargs,max_tol,psnr_min",
+    [
+        (vs.GRAY8, dict(field=1, pscrn=2), 1, 75.0),
+        (vs.GRAY16, dict(field=1, pscrn=2), 20, 95.0),
+        (vs.GRAY16, dict(field=1, nsize=1, nns=4, qual=2, pscrn=4), 20, 95.0),
+        (vs.GRAYS, dict(field=1, pscrn=0, nsize=6, nns=1, qual=2), 5e-4, 90.0),
+        (vs.GRAYS, dict(field=1, pscrn=0, nsize=4, nns=0, qual=1), 5e-4, 90.0),
+        (vs.GRAYH, dict(field=1, pscrn=2), 2e-3, 75.0),
+    ],
+)
+def test_int16_vs_fp32_parity(make_clip, fmt, kwargs, max_tol, psnr_min):
+    src = make_clip(fmt)
+    a = np.asarray(src.vszip.NNEDI3(int16_predictor=True, **kwargs).get_frame(0)[0], dtype=np.float64)
+    b = np.asarray(src.vszip.NNEDI3(int16_predictor=False, **kwargs).get_frame(0)[0], dtype=np.float64)
+    diff_abs = np.abs(a - b)
+    assert float(diff_abs.max()) <= max_tol
+    mse = float(np.mean(diff_abs * diff_abs))
+    if mse > 0.0:
+        peak = 255.0 if fmt == vs.GRAY8 else (65535.0 if fmt == vs.GRAY16 else 1.0)
+        psnr = 10.0 * np.log10((peak * peak) / mse)
+        assert psnr >= psnr_min
+
+
+def test_int16_hostile_floats(core):
+    base = core.std.BlankClip(width=64, height=32, format=vs.GRAYS, length=1)
+
+    def _fill(n, f):
+        fout = f.copy()
+        arr = np.asarray(fout[0])
+        arr[:, :] = 0.5
+        arr[4, 10] = np.nan
+        arr[6, 20] = np.inf
+        arr[8, 30] = -np.inf
+        arr[10, 40] = 1e20
+        arr[12, 50] = -1e20
+        return fout
+
+    clip = base.std.ModifyFrame(base, _fill)
+    for use_i16 in (True, False):
+        out = np.asarray(clip.vszip.NNEDI3(field=1, pscrn=0, int16_predictor=use_i16).get_frame(0)[0])
+        assert out.shape == (32, 64)
+        # Rows away from hostile pixels must stay completely finite.
+        assert np.isfinite(out[20:, :]).all()
 
 
 @pytest.mark.parametrize("fmt,bits", [(vs.GRAY8, 8), (vs.YUV420P10, 10), (vs.GRAY16, 16)])
 def test_int_output_clamped_to_peak(make_clip, fmt, bits):
     src = make_clip(fmt)
-    out = src.vszip.NNEDI3(field=1, pscrn=0)
-    assert out.format.id == src.format.id
-    s = out.std.PlaneStats().get_frame(0).props
-    assert 0 <= s["PlaneStatsMin"] <= s["PlaneStatsMax"] <= (1 << bits) - 1
+    for use_i16 in (True, False):
+        out = src.vszip.NNEDI3(field=1, pscrn=0, int16_predictor=use_i16)
+        assert out.format.id == src.format.id
+        s = out.std.PlaneStats().get_frame(0).props
+        assert 0 <= s["PlaneStatsMin"] <= s["PlaneStatsMax"] <= (1 << bits) - 1
 
 
 def test_parity_against_znedi3_if_installed(make_clip):
     if not hasattr(vs.core, "znedi3"):
         pytest.skip("znedi3 not installed")
 
-    # 8-bit ps2 matches znedi3 (exp=2) closely (usually bit-exact or <=1 LSB).
+    # Exact FP32 path (int16_predictor=False) matches znedi3 (exp=2) closely.
     g8 = make_clip(vs.GRAY8)
-    a8 = np.asarray(g8.vszip.NNEDI3(field=1, pscrn=2).get_frame(0)[0], dtype=np.int32)
+    a8 = np.asarray(g8.vszip.NNEDI3(field=1, pscrn=2, int16_predictor=False).get_frame(0)[0], dtype=np.int32)
     b8 = np.asarray(g8.znedi3.nnedi3(field=1, pscrn=2, exp=2).get_frame(0)[0], dtype=np.int32)
     assert np.max(np.abs(a8 - b8)) <= 1
     assert (a8 != b8).mean() < 1e-4
 
-    # 16-bit and float match within the documented FP32 precision envelope
-    # (on arbitrary content an occasional pixel right at the prescreener decision
-    # boundary can flip between cubic and predictor due to FP32 rounding differences).
+    # Default INT16-HQ path (int16_predictor=True) also matches 8-bit within <=1 LSB.
+    a8_i16 = np.asarray(g8.vszip.NNEDI3(field=1, pscrn=2).get_frame(0)[0], dtype=np.int32)
+    assert np.max(np.abs(a8_i16 - b8)) <= 1
+
+    # 16-bit and float match within the documented FP32 / INT16-HQ precision envelopes.
     g16 = make_clip(vs.GRAY16)
-    a16 = np.asarray(g16.vszip.NNEDI3(field=1, pscrn=2).get_frame(0)[0], dtype=np.int32)
+    a16 = np.asarray(g16.vszip.NNEDI3(field=1, pscrn=2, int16_predictor=False).get_frame(0)[0], dtype=np.int32)
     b16 = np.asarray(g16.znedi3.nnedi3(field=1, pscrn=2, exp=2).get_frame(0)[0], dtype=np.int32)
     assert np.max(np.abs(a16 - b16)) <= 2
 
+    a16_i16 = np.asarray(g16.vszip.NNEDI3(field=1, pscrn=2).get_frame(0)[0], dtype=np.int32)
+    assert np.max(np.abs(a16_i16 - b16)) <= 20
+
     gs = make_clip(vs.GRAYS)
-    as_ = np.asarray(gs.vszip.NNEDI3(field=1, pscrn=0, nsize=6, nns=1, qual=2).get_frame(0)[0])
+    as_ = np.asarray(gs.vszip.NNEDI3(field=1, pscrn=0, nsize=6, nns=1, qual=2, int16_predictor=False).get_frame(0)[0])
     bs_ = np.asarray(gs.znedi3.nnedi3(field=1, pscrn=0, nsize=6, nns=1, qual=2, exp=2).get_frame(0)[0])
     assert float(np.max(np.abs(as_ - bs_))) < 5e-5
+
+    as_i16 = np.asarray(gs.vszip.NNEDI3(field=1, pscrn=0, nsize=6, nns=1, qual=2).get_frame(0)[0])
+    assert float(np.max(np.abs(as_i16 - bs_))) < 5e-4
 
 
 # --- validation / format rejection ------------------------------------------

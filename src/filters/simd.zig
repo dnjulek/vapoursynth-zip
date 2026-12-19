@@ -33,6 +33,10 @@ pub const use_avx512bw = use_avx512f and
 pub const use_avx512vbmi = use_avx512bw and
     std.Target.x86.featureSetHas(builtin.target.cpu.features, .avx512vbmi);
 
+/// vpdpwssd/vpdpbusd (16-bit/8-bit VNNI fused dot-product accumulate). znver4+, Cascade Lake+.
+pub const use_avx512vnni = use_avx512bw and
+    std.Target.x86.featureSetHas(builtin.target.cpu.features, .avx512vnni);
+
 /// Hardware fused multiply-add (x86 FMA3, aarch64 always). Without it
 /// `@mulAdd` lowers to a libm `fmaf` call per lane; use `madd`.
 pub const has_fma = switch (builtin.target.cpu.arch) {
@@ -1007,4 +1011,67 @@ pub inline fn minPs(comptime n: comptime_int, v: @Vector(n, f32), bound: @Vector
         return zop2("vminps", V, v, bound);
     }
     return @min(v, bound);
+}
+
+/// Fused memory-operand signed 16-bit pairwise dot-product accumulate:
+/// `acc[i] += x_bcast[2*i] * wp[vec_idx][2*i] + x_bcast[2*i+1] * wp[vec_idx][2*i+1]`.
+/// Emits `vpdpwssd [mem]` on AVX-512 VNNI, `vpmaddwd [mem] + vpaddd` on AVX2 / AVX-512BW,
+/// `pmaddwd [mem] + paddd` on SSE2, and a portable widening pairwise dot-product elsewhere.
+pub inline fn maddwdMemAcc(
+    comptime n: comptime_int,
+    comptime vec_idx: comptime_int,
+    acc: @Vector(n, i32),
+    x_bcast: @Vector(2 * n, i16),
+    wp: [*]const @Vector(2 * n, i16),
+) @Vector(n, i32) {
+    const I16V = @Vector(2 * n, i16);
+    const I32V = @Vector(n, i32);
+    const byte_off = comptime vec_idx * @sizeOf(I16V);
+    const disp = comptime std.fmt.comptimePrint("{d}(%[w])", .{byte_off});
+    if (comptime n == 16 and use_avx512vnni) {
+        var out = acc;
+        asm ("vpdpwssd " ++ disp ++ ", %[x], %[acc]"
+            : [acc] "+v" (out),
+            : [x] "v" (x_bcast),
+              [w] "r" (wp),
+        );
+        return out;
+    }
+    if (comptime n == 8 and use_avx2) {
+        const prod = asm ("vpmaddwd " ++ disp ++ ", %[x], %[out]"
+            : [out] "=x" (-> I32V),
+            : [x] "x" (x_bcast),
+              [w] "r" (wp),
+        );
+        return acc +% prod;
+    }
+    if (comptime n == 16 and use_avx512bw) {
+        const prod = asm ("vpmaddwd " ++ disp ++ ", %[x], %[out]"
+            : [out] "=v" (-> I32V),
+            : [x] "v" (x_bcast),
+              [w] "r" (wp),
+        );
+        return acc +% prod;
+    }
+    if (comptime n == 4 and builtin.target.cpu.arch == .x86_64) {
+        var tmp = x_bcast;
+        asm ("pmaddwd " ++ disp ++ ", %[out]"
+            : [out] "+x" (tmp),
+            : [w] "r" (wp),
+        );
+        return acc +% @as(I32V, @bitCast(tmp));
+    }
+    const w = wp[vec_idx];
+    const p = @as(@Vector(2 * n, i32), x_bcast) * @as(@Vector(2 * n, i32), w);
+    const ev = comptime blk: {
+        var m: [n]i32 = undefined;
+        for (&m, 0..) |*e, i| e.* = 2 * i;
+        break :blk m;
+    };
+    const od = comptime blk: {
+        var m: [n]i32 = undefined;
+        for (&m, 0..) |*e, i| e.* = 2 * i + 1;
+        break :blk m;
+    };
+    return acc +% (@shuffle(i32, p, undefined, ev) +% @shuffle(i32, p, undefined, od));
 }

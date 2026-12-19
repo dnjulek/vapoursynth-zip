@@ -14,7 +14,7 @@ const allocator = core.allocator;
 const Scratch = core.Scratch;
 
 pub const filter_name = "NNEDI3";
-pub const params = "clip:vnode;field:int;dh:int:opt;planes:int[]:opt;nsize:int:opt;nns:int:opt;qual:int:opt;etype:int:opt;pscrn:int:opt;";
+pub const params = "clip:vnode;field:int;dh:int:opt;planes:int[]:opt;nsize:int:opt;nns:int:opt;qual:int:opt;etype:int:opt;pscrn:int:opt;int16_predictor:int:opt;";
 
 const Data = struct {
     node: ?*vs.Node = null,
@@ -195,6 +195,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core_ptr: ?*vs.
         .qual = map_in.get(i32, "qual") orelse 1,
         .etype = map_in.get(i32, "etype") orelse 0,
         .pscrn = map_in.get(i32, "pscrn") orelse 2,
+        .int16_predictor = map_in.get(bool, "int16_predictor") orelse true,
     };
 
     const num_planes: usize = @intCast(vf.numPlanes);

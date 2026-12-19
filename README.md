@@ -29,7 +29,7 @@
 - [LimitFilter](https://github.com/dnjulek/vapoursynth-zip/wiki/LimitFilter): Performs a soft-limiting between two clips to limit the difference of filtering while avoiding artifacts.
 - [MosquitoNR](https://github.com/dnjulek/vapoursynth-zip/wiki/MosquitoNR): Port from AviSynth's [MosquitoNR](http://avisynth.nl/index.php/MosquitoNR).
 - [NLMeans](https://github.com/dnjulek/vapoursynth-zip/wiki/NLMeans): Non-local means denoiser, CPU port of [KNLMeansCL](https://github.com/Khanattila/KNLMeansCL) (same arguments and results).
-- [NNEDI3](https://github.com/dnjulek/vapoursynth-zip/wiki/NNEDI3): Neural-network edge-directed interpolation (unified FP32 CPU pipeline matching [znedi3](https://github.com/sekrit-twc/znedi3)).
+- [NNEDI3](https://github.com/dnjulek/vapoursynth-zip/wiki/NNEDI3): Neural-network edge-directed interpolation (overflow-proof 14-bit INT16-HQ predictor by default with optional exact FP32 mode matching [znedi3](https://github.com/sekrit-twc/znedi3)).
 - [PackRGB](https://github.com/dnjulek/vapoursynth-zip/wiki/PackRGB): Planar to interleaved RGB filter.
 - [PlaneAverage](https://github.com/dnjulek/vapoursynth-zip/wiki/PlaneAverage): Vapoursynth [PlaneStats](https://www.vapoursynth.com/doc/functions/video/planestats.html) with threshold.
 - [PlaneMinMax](https://github.com/dnjulek/vapoursynth-zip/wiki/PlaneMinMax): Vapoursynth [PlaneStats](https://www.vapoursynth.com/doc/functions/video/planestats.html) with threshold.

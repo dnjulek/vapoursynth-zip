@@ -1,7 +1,8 @@
 //! avszip_NNEDI3(clip, int field, bool "dh", int[] "planes", int "nsize",
-//!   int "nns", int "qual", int "etype", int "pscrn")
+//!   int "nns", int "qual", int "etype", int "pscrn", bool "int16_predictor")
 //!
-//! Neural-network edge-directed interpolation (FP32 unified pipeline).
+//! Neural-network edge-directed interpolation (overflow-proof 14-bit INT16-HQ
+//! predictor by default, opt-out to exact FP32 via `int16_predictor=false`).
 //! field 2/3 bob doubles frame count and framerate; `_FieldBased` is set to 0,
 //! `_Field` is deleted, and `_DurationNum/_DurationDen` halve when bobbing.
 
@@ -19,7 +20,7 @@ const Scratch = core.Scratch;
 const embedded_weights = @embedFile("../assets/nnedi3_weights.bin");
 
 pub const filter_name = "avszip_NNEDI3";
-pub const params = "c[field]i[dh]b[planes]i*[nsize]i[nns]i[qual]i[etype]i[pscrn]i";
+pub const params = "c[field]i[dh]b[planes]i*[nsize]i[nns]i[qual]i[etype]i[pscrn]i[int16_predictor]b";
 
 const PoolEntry = struct { s: *Scratch, w: usize };
 
@@ -149,6 +150,7 @@ pub fn create(ctx: *avs.Create) !avs.Value {
         .qual = try arg.int(i32, "qual", 1, -big, big),
         .etype = try arg.int(i32, "etype", 0, -big, big),
         .pscrn = try arg.int(i32, "pscrn", 2, -big, big),
+        .int16_predictor = try arg.boolean("int16_predictor", true),
     };
 
     if (core.Data.check(eargs, format.color_planes, vi.height, format.ssh, process)) |msg| {

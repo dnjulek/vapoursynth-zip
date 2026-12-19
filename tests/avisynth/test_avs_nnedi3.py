@@ -30,6 +30,7 @@ def same(avs_clip, vs_clip, props=(), order=None):
         {"field": 0, "dh": True, "pscrn": 0},
         {"field": 1, "pscrn": 1, "nsize": 4, "nns": 0},
         {"field": 1, "pscrn": 4, "nsize": 0, "nns": 2, "qual": 2, "etype": 1},
+        {"field": 1, "int16_predictor": False},
     ],
 )
 def test_nnedi3(env, fmt, args):
