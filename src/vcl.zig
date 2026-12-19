@@ -136,14 +136,14 @@ pub fn pow(x0: anytype, y: anytype) @TypeOf(x0) {
     var ef: F32V = exponent_f(x1);
     ef = @select(f32, blend, ef + v_one, ef);
 
-    const e1: F32V = @round(ef * y);
+    const e1: F32V = simd.roundNearestEvenV(vec_len, ef * y);
     const yr: F32V = fma(ef, y, -e1);
 
     const lg: F32V = fma(v_half, -x2, x) + lg1;
     const x2err: F32V = fma(v_half * x, x, v_half * -x2);
     const lgerr: F32V = fma(v_half, x2, lg - x) - lg1;
 
-    const e2: F32V = @round(lg * y * v_log2e);
+    const e2: F32V = simd.roundNearestEvenV(vec_len, lg * y * v_log2e);
     var v: F32V = fma(lg, y, -e2 * v_ln2f_hi);
     v = fma(-e2, v_ln2f_lo, v);
 
@@ -151,7 +151,7 @@ pub fn pow(x0: anytype, y: anytype) @TypeOf(x0) {
     v -= correction;
 
     x = v;
-    const e3: F32V = @round(x * v_log2e);
+    const e3: F32V = simd.roundNearestEvenV(vec_len, x * v_log2e);
     x = fma(-e3, v_ln2, x);
 
     const x2e: F32V = x * x;
@@ -159,7 +159,7 @@ pub fn pow(x0: anytype, y: anytype) @TypeOf(x0) {
     z = z * x2e + x + v_one;
 
     const ee: F32V = e1 + e2 + e3;
-    const ei: I32V = @round(ee);
+    const ei: I32V = simd.cvtRoundI32(vec_len, ee);
 
     // const z_abs_bits: U32V = @bitCast(@abs(z));
     // const ej: I32V = ei + @as(I32V, @intCast(z_abs_bits >> shift23));

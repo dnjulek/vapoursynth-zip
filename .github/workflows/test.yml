@@ -21,7 +21,7 @@ jobs:
 
     - name: Install VapourSynth
       shell: bash
-      run: pip install VapourSynth pytest numpy
+      run: pip install "VapourSynth>=82" pytest numpy
 
     - uses: mlugg/setup-zig@v2
       with:

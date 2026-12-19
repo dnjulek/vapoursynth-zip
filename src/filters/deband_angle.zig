@@ -167,7 +167,7 @@ pub const Plane = struct {
     pub inline fn boost(self: *const Plane, y: u32, x: u32, ref1: i32v, ref2: i32v, inv_src_stride: f32, max_angle: f32v) boolv {
         // ref1 is an exact multiple dy * stride with |dy| <= 128, so the
         // rounded f32 product is dy exactly: no per-lane integer division.
-        const dy: i32v = @intFromFloat(@round(@as(f32v, @floatFromInt(ref1)) * @as(f32v, @splat(inv_src_stride))));
+        const dy: i32v = simd.cvtRoundI32(vec_len, @as(f32v, @floatFromInt(ref1)) * @as(f32v, @splat(inv_src_stride)));
         const rd: i32v = @splat(RD);
         const lo: i32v = @splat(-@as(i32, RD));
         const hi_y: i32v = @splat(@as(i32, @intCast(self.height)) - 1 + RD);
