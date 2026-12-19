@@ -96,7 +96,15 @@ def yuv420(temporal):
 @pytest.mark.parametrize("case", CASES, ids=str)
 def test_golden_dfttest(golden, temporal, case):
     src = temporal(case.fmt, case.geometry)
-    golden.check("dfttest", case, src.vszip.DFTTest(**case.args), n=2)
+    is_float = vs.core.get_video_format(case.fmt).sample_type == vs.FLOAT
+    golden.check(
+        "dfttest",
+        case,
+        src.vszip.DFTTest(**case.args),
+        n=2,
+        extrema_abs=1e-5 if is_float else 1,
+        avg_abs=1e-7,
+    )
 
 
 # --- behavioral contract ----------------------------------------------------
@@ -194,8 +202,10 @@ def test_last_frames_of_the_longest_clip(tbsize):
     assert_long_clip_edges(f"{{c}}.vszip.DFTTest(tbsize={tbsize})")
 
 
-# --- cross-ISA byte-identity hashes (AVX2 haswell == AVX-512 znver4-sse4a) ---
-# Must remain byte-identical across FMA targets (excludes non-FMA SSE2).
+# --- cross-ISA byte-identity hashes -----------------------------------------
+# FMA targets (AVX2 haswell/x86_64_v3, AVX-512 znver4-sse4a, AArch64 NEON)
+# share one exact digest set; the non-FMA x86_64 (SSE2) baseline has its own
+# deterministic digest set (separate mul + add).
 _XISA_CASES = [
     ("u16_tb1_so12", "u16", 128, 96, dict(tbsize=1, sosize=12)),
     ("u16_tb3_so12", "u16", 128, 96, dict(tbsize=3, sosize=12)),
@@ -211,7 +221,7 @@ _XISA_CASES = [
     ("f32_odd_tb3", "f32", 113, 87, dict(tbsize=3, sosize=12)),
 ]
 
-_XISA_HASHES = {
+_XISA_HASHES_FMA = {
     "u16_tb1_so12": "9ba514de602c85b64d1e83c1464e3422b2bfca825027f510500d9102ed987084",
     "u16_tb3_so12": "d9c7794e8ec6c6d9a72fc3a645d50e6f0deeb11111216bd5110f1e939fe79407",
     "u16_tb5_so12": "e12081d3e172725cc06b65f8d2af501a9c437755440e80677bba932f3e9efbc3",
@@ -224,6 +234,21 @@ _XISA_HASHES = {
     "f32_tb3_sloc": "7d2ae8decd6b6821d12e2bacbe08c8b96698252c4c36d66d3f671afbc8baf165",
     "u16_odd_tb3": "9f99b0e14a64bb25712fc500a17c4f1e98d1f35663b68d231b953ad0eea73077",
     "f32_odd_tb3": "7493bbd93c1b0b687d6720097768b9a699ce25a451ccc3c0be46eebcf97e0c52",
+}
+
+_XISA_HASHES_NO_FMA = {
+    "u16_tb1_so12": "f5b68870de33c43bc1dc8ea4e4926eb6194344ba2b7650c9c788c14fea075268",
+    "u16_tb3_so12": "9f0b57e499602f9bc2556913f34d295b2f093302df40bb2057adb72e85e90640",
+    "u16_tb5_so12": "369fbe2e099144ddc217abf3f09e477e771f96e2241a714e7c2b0f41b9b18448",
+    "u16_tb7_so12": "028aa21c1ab18df203ac807d24e903b7fa5f73d47a1989b769633dd31f9cb124",
+    "f32_tb3_so0": "6a5bc22626d8892503e846c11a4ebd8fbf2d1ed4a0f5c90b2f62780b4f452797",
+    "f32_tb3_so8": "462856e26531d5823cde65419fac49f85bad1448d7f4c5509d1676ebdb4747d1",
+    "f32_tb3_so14": "bb9e0fa8d8b660dd31bd61769b4feb9a1f4526316c7df061bc271627f250793f",
+    "f32_tb3_b07": "f385dfbc1f30294eb0eb590398b917c433b21349fecdf4d68103cadf68073a5b",
+    "f32_tb3_f4": "7e156b7932bb4de850a1306dedf6484ba7ba2f353bdbb39fc9f0134888bd0a8e",
+    "f32_tb3_sloc": "739aaf673ca4e4834bb82ec02e514b30fe2f2594803fe234136b99c01f90e9d4",
+    "u16_odd_tb3": "a0871784d93448bd6366317ae5335e4040132df3ff31582a4ff5a922373f6998",
+    "f32_odd_tb3": "962ae1f779540750e5e326e29beda4e276ad4d1031bdbcfbde1ece484790a5ba",
 }
 
 
@@ -250,12 +275,22 @@ def _make_xisa_clip(core: vs.Core, fmt_name: str, w: int, h: int, length: int = 
     return base.std.ModifyFrame(base, _fill)
 
 
-@pytest.mark.parametrize("case_id,fmt_name,w,h,kw", _XISA_CASES, ids=[c[0] for c in _XISA_CASES])
-def test_byte_exact_cross_isa_hashes(core, case_id, fmt_name, w, h, kw):
+@pytest.fixture(scope="module")
+def xisa_expected(core):
+    """Select one consistent digest table for the loaded build (FMA vs non-FMA SSE2)."""
+    cid, fmt_name, w, h, kw = _XISA_CASES[0]
     src = _make_xisa_clip(core, fmt_name, w, h)
     with src.vszip.DFTTest(**kw).get_frame(3) as out:
         digest = hashlib.sha256(np.ascontiguousarray(np.asarray(out[0])).tobytes()).hexdigest()
-    assert digest == _XISA_HASHES[case_id]
+    return _XISA_HASHES_NO_FMA if digest == _XISA_HASHES_NO_FMA[cid] else _XISA_HASHES_FMA
+
+
+@pytest.mark.parametrize("case_id,fmt_name,w,h,kw", _XISA_CASES, ids=[c[0] for c in _XISA_CASES])
+def test_byte_exact_cross_isa_hashes(core, xisa_expected, case_id, fmt_name, w, h, kw):
+    src = _make_xisa_clip(core, fmt_name, w, h)
+    with src.vszip.DFTTest(**kw).get_frame(3) as out:
+        digest = hashlib.sha256(np.ascontiguousarray(np.asarray(out[0])).tobytes()).hexdigest()
+    assert digest == xisa_expected[case_id]
 
 
 # --- optional parity against vszipvk / vszipcu if available -----------------
