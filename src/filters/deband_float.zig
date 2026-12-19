@@ -20,10 +20,7 @@ const vec1_f32: f32v = @splat(1.0);
 const vec2_f32: f32v = @splat(2.0);
 const vec3_f32: f32v = @splat(3.0);
 const vec01_f32: f32v = @splat(0.1);
-const vec05_f32: f32v = @splat(0.5);
-const vec_eps_f32: f32v = @splat(1e-5);
-const vec_pi_f32: f32v = @splat(std.math.pi);
-const vec_scaled_eps: f32v = @splat(0.01 * 3.0);
+const vec_eps_f32: f32v = @splat(1e-5 / 65535.0);
 
 pub fn processPlane(
     src: []const f32,

@@ -42,7 +42,14 @@ const vec2: f32v = @splat(2.0);
 const vec05: f32v = @splat(0.5);
 const vec1: f32v = @splat(1.0);
 const vec_pi: f32v = @splat(std.math.pi);
-const vec_scaled_eps: f32v = @splat(0.01 * 3.0);
+
+/// Horizontal-gradient epsilon for snapping near-zero `gx` to angle `1.0`.
+/// `u16` taps are kept in `[0, 65535]` while `f32` taps live in `[0, 1]`
+/// (or `[-0.5, 0.5]` for chroma), so the float threshold is scaled by `1/65535`
+/// to match `u16`'s behavior identically.
+inline fn scaledEps(comptime T: type) f32v {
+    return @splat(if (T == f32) (0.01 * 3.0) / 65535.0 else 0.01 * 3.0);
+}
 
 /// Reusable scratch blocks for `Plane`, one per concurrent request:
 /// exclusive checkout and return under a mutex (never keyed by thread).
@@ -152,11 +159,12 @@ pub const Plane = struct {
             while (o < n) : (o += vec_len) {
                 rows.ratio[o..][0..vec_len].* = vcl.atan(@as(f32v, rows.ratio[o..][0..vec_len].*));
             }
+            const eps = scaledEps(T);
             o = 0;
             while (o < n) : (o += vec_len) {
                 const gx: f32v = rows.gx[o..][0..vec_len].*;
                 const angle_normalized = @as(f32v, rows.ratio[o..][0..vec_len].*) / vec_pi + vec05;
-                out[o..][0..vec_len].* = @select(f32, @abs(gx) < vec_scaled_eps, vec1, angle_normalized);
+                out[o..][0..vec_len].* = @select(f32, @abs(gx) < eps, vec1, angle_normalized);
             }
         }
     }
@@ -278,6 +286,7 @@ fn clampedAngle(comptime T: type, src: []const T, stride: u32, width: u32, heigh
     const rd: i32v = @splat(RD);
     const g = Gather(T){ .src = src, .stride = stride, .width = width, .height = height };
     return angleOf(
+        T,
         g.at(yc - rd, xc - rd),
         g.at(yc - rd, xc),
         g.at(yc - rd, xc + rd),
@@ -322,16 +331,16 @@ inline fn gradients(p00: f32v, p10: f32v, p20: f32v, p01: f32v, p21: f32v, p02: 
 
 /// Normalized gradient angle in [0, 1] from gx and gy/gx (1 where the
 /// horizontal gradient is ~0).
-inline fn angleFrom(gx: f32v, ratio: f32v) f32v {
-    const gx_is_small: boolv = @abs(gx) < vec_scaled_eps;
+inline fn angleFrom(comptime T: type, gx: f32v, ratio: f32v) f32v {
+    const gx_is_small: boolv = @abs(gx) < scaledEps(T);
     const angle_raw = vcl.atan(ratio);
     const angle_normalized = angle_raw / vec_pi + vec05;
     return @select(f32, gx_is_small, vec1, angle_normalized);
 }
 
-inline fn angleOf(p00: f32v, p10: f32v, p20: f32v, p01: f32v, p21: f32v, p02: f32v, p12: f32v, p22: f32v) f32v {
+inline fn angleOf(comptime T: type, p00: f32v, p10: f32v, p20: f32v, p01: f32v, p21: f32v, p02: f32v, p12: f32v, p22: f32v) f32v {
     const g = gradients(p00, p10, p20, p01, p21, p02, p12, p22);
-    return angleFrom(g.gx, g.gy / g.gx);
+    return angleFrom(T, g.gx, g.gy / g.gx);
 }
 
 fn testPlane(comptime T: type, w: u32, h: u32) !void {
@@ -368,6 +377,36 @@ test "angle plane matches the per-coordinate angle (stored, direct and clamped)"
         try testPlane(T, 97, 71); // interior vectors plus every edge case
         try testPlane(T, 9, 5); // smaller than the taps: clamped only
         try testPlane(T, 1, 1);
+    }
+}
+
+test "u16 and normalized f32 angle planes match on gentle gradients" {
+    const w: u32 = 64;
+    const h: u32 = 64;
+    const stride = hz.ceilN(w, 32);
+    const src_u16 = try std.testing.allocator.alloc(u16, stride * h);
+    defer std.testing.allocator.free(src_u16);
+    const src_f32 = try std.testing.allocator.alloc(f32, stride * h);
+    defer std.testing.allocator.free(src_f32);
+    // Gentle ramp where |gx_u16| is in 1..1000 (well below 0.03 * 65535 = 1966)
+    for (0..h) |y| {
+        for (0..w) |x| {
+            const v: u16 = @intCast(1000 + y * 13 + x * 7);
+            src_u16[y * stride + x] = v;
+            src_f32[y * stride + x] = @as(f32, @floatFromInt(v)) / 65535.0;
+        }
+    }
+    var pool: Pool = .{};
+    defer pool.deinit();
+    const pu = try Plane.init(u16, src_u16, stride, w, h, &pool);
+    defer pu.deinit(&pool);
+    const pf = try Plane.init(f32, src_f32, stride, w, h, &pool);
+    defer pf.deinit(&pool);
+    for (0..h) |y| {
+        for (0..w) |x| {
+            const idx = (y + RD) * pu.stride + (x + RD);
+            try std.testing.expectApproxEqAbs(pu.buf[idx], pf.buf[idx], 1e-5);
+        }
     }
 }
 

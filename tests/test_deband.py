@@ -108,6 +108,22 @@ def test_float_golden(banded_f32):
     assert avg(out) == pytest.approx(0.4955954249984279, rel=1e-6)
 
 
+@pytest.mark.parametrize("mode", range(1, 8))
+def test_float_matches_u16_full_range(banded16, mode):
+    """Full-range u16 and f32 DebandF3K must agree closely across every sample_mode
+    (including mode 7's Sobel angle epsilon scaling)."""
+    import numpy as np
+
+    src16 = banded16.std.SetFrameProp("_Range", intval=1)
+    src32 = src16.resize.Point(format=vs.GRAYS)
+    o16 = src16.vszip.DebandF3K(thr=4, sample_mode=mode, seed=7).resize.Point(format=vs.GRAYS)
+    o32 = src32.vszip.DebandF3K(thr=4, sample_mode=mode, seed=7)
+    a = np.asarray(o16.get_frame(0)[0], dtype=np.float32)
+    b = np.asarray(o32.get_frame(0)[0], dtype=np.float32)
+    max_diff = float(np.max(np.abs(a - b)))
+    assert max_diff <= 2.0 / 65535.0, f"mode={mode}: max_diff={max_diff} ({max_diff * 65535:.2f} u16 LSB)"
+
+
 def test_grain(banded16):
     out = banded16.vszip.DebandF3K(thr=0, grain=64, seed=7)
     assert avg(out) == pytest.approx(0.48693080666878863, rel=1e-6)
