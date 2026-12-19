@@ -26,6 +26,8 @@ const kernels = .{
     @import("filters/deband_float.zig"),
     @import("filters/deband_int.zig"),
     @import("filters/deband_setup.zig"),
+    @import("filters/dfttest.zig"),
+    @import("filters/dfttest_tables.zig"),
     @import("filters/dither.zig"),
     @import("filters/dither_errdiff.zig"),
     @import("filters/dither_pattern.zig"),
@@ -93,6 +95,7 @@ test "planeaverage matches a scalar oracle with stride padding" {
 
 const boxblur_ct = @import("filters/boxblur_comptime.zig");
 const bilateral = @import("filters/bilateral.zig");
+const dfttest = @import("filters/dfttest.zig");
 const eedi3 = @import("filters/eedi3.zig");
 const nnedi3 = @import("filters/nnedi3.zig");
 const planeminmax = @import("filters/planeminmax.zig");
@@ -130,6 +133,9 @@ fn Inst(comptime T: type) type {
         fn nnedi(k: *const nnedi3.Data, sc: *nnedi3.Scratch, s: [*]const T, d: [*]T) void {
             nnedi3.processPlane(T, k, sc, s, 1, d, 1, 1, 2, 0);
         }
+        fn dft(tab: *const dfttest.Tables, sc: *dfttest.Scratch, s: []const dfttest.PlaneIn(T), d: [*]T) void {
+            dfttest.processPlane(T, tab, sc, s, d, 16, 16, 16);
+        }
         fn minMax(s: []const T, k: *planeminmax.Data) !void {
             var sink: Sink = .{};
             try planeminmax.minMax(T, s, 1, &sink, 1, 1, k);
@@ -144,6 +150,7 @@ test "generic kernels instantiate for every plugin sample type" {
         _ = &I.bilat;
         _ = &I.interp;
         _ = &I.nnedi;
+        _ = &I.dft;
         _ = &I.minMax;
         if (T == f32) _ = &I.hvBlur; // CT kernels are float-only in the plugins
         const s: []const T = &.{};
@@ -152,6 +159,7 @@ test "generic kernels instantiate for every plugin sample type" {
         limiter.clampSlice(T, d, s, 0, 1);
     }
     _ = &Inst(f16).nnedi;
+    _ = &Inst(f16).dft;
 }
 
 // ---------------------------------------------------------------------------
@@ -452,4 +460,79 @@ test "nlmeans Scratch.create releases partial construction" {
             }
         }.run);
     }
+}
+
+test "dfttest Tables.init and allocScratch release partial allocations" {
+    const sloc = [_]f64{ 0.0, 2.0, 0.5, 8.0, 1.0, 16.0 };
+    const Ctx = struct { use_curve: bool };
+    inline for (.{ false, true }) |uc| {
+        try faultSweep(Ctx{ .use_curve = uc }, struct {
+            fn run(ctx: Ctx) anyerror!void {
+                const tab = try dfttest.Tables.init(.{
+                    .tbsize = 3,
+                    .slocation = if (ctx.use_curve) &sloc else null,
+                }, true, 32, 1, 64, 48, 0, 0, .{ true, false, false });
+                defer tab.deinit();
+                const sc = try dfttest.allocScratch(64, tab.tw, tab.block_step);
+                dfttest.freeScratch(sc);
+            }
+        }.run);
+    }
+}
+
+test "dfttest 576-config twin=7 zmean_mode and ZeroMeanWindow guard" {
+    try std.testing.expectError(error.NoPlanes, dfttest.Tables.init(.{}, true, 32, 1, 64, 64, 0, 0, .{ false, false, false }));
+    try std.testing.expectError(error.InvalidCurveLength, dfttest.Tables.init(.{ .slocation = &.{} }, true, 32, 1, 64, 64, 0, 0, .{ true, false, false }));
+
+    const valid_sosizes = [_]i64{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 14, 15 };
+    for ([_]i64{ 1, 3, 5, 7 }) |tb| {
+        for (0..12) |sw| {
+            for (valid_sosizes) |so| {
+                const res = dfttest.Tables.init(.{
+                    .tbsize = tb,
+                    .swin = @intCast(sw),
+                    .twin = 7,
+                    .sosize = so,
+                    .zmean = true,
+                }, true, 32, 1, 64, 64, 0, 0, .{ true, false, false });
+                if (sw == 6 and so == 0) {
+                    try std.testing.expectError(error.ZeroMeanWindow, res);
+                } else {
+                    const tab = try res;
+                    defer tab.deinit();
+                    try std.testing.expectEqual(@as(u32, 1), tab.zmean_mode);
+                }
+            }
+        }
+    }
+}
+
+test "dfttest flat plane identity and powPosV accuracy" {
+    // powPosV accuracy over (0, 1] for several exponents
+    const betas = [_]f32{ 0.25, 0.5, 0.7, 1.5, 2.0 };
+    const xs = [_]f32{ 1e-6, 1e-4, 0.01, 0.1, 0.25, 0.5, 0.75, 0.99, 1.0 };
+    for (betas) |beta| {
+        for (xs) |x| {
+            const got = dfttest.powPosV(4, @splat(x), beta)[0];
+            const want: f32 = @floatCast(std.math.pow(f64, x, beta));
+            try std.testing.expect(@abs(got - want) <= 2e-6);
+        }
+    }
+
+    // Flat plane stays flat across all sample types
+    const w = 32;
+    const h = 32;
+    const tab = try dfttest.Tables.init(.{ .tbsize = 3 }, true, 32, 1, w, h, 0, 0, .{ true, false, false });
+    defer tab.deinit();
+    const sc = try dfttest.allocScratch(w, tab.tw, tab.block_step);
+    defer dfttest.freeScratch(sc);
+    var src: [w * h]f32 = @splat(0.375);
+    var dst: [w * h]f32 = @splat(0.0);
+    const ins = [_]dfttest.PlaneIn(f32){
+        .{ .ptr = &src, .stride = w },
+        .{ .ptr = &src, .stride = w },
+        .{ .ptr = &src, .stride = w },
+    };
+    dfttest.processPlane(f32, &tab, sc, &ins, &dst, w, w, h);
+    for (dst) |v| try std.testing.expect(@abs(v - 0.375) <= 2e-6);
 }

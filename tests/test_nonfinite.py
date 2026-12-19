@@ -73,6 +73,23 @@ MANIFEST = {
         },
         {},
     ),
+    "DFTTest": (
+        "gs.vszip.DFTTest(swin=4, twin=4, {a})",
+        {
+            "sigma": (False, 8.0, 1),
+            "sigma2": (False, 8.0, 1),
+            "pmin": (False, 0.0, 1),
+            "pmax": (False, 500.0, 1),
+            "sbeta": (False, 2.5, 1),
+            "tbeta": (False, 2.5, 1),
+            "f0beta": (False, 1.0, 1),
+            "slocation": (True, 0.5, 4),
+            "ssx": (True, 0.5, 4),
+            "ssy": (True, 0.5, 4),
+            "sst": (True, 0.5, 4),
+        },
+        {},
+    ),
     "EEDI3": (
         "gs.vszip.EEDI3(field=1, {a})",
         {p: (False, v, 1) for p, v in

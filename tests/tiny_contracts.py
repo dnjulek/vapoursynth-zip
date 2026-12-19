@@ -27,6 +27,9 @@ TINY_CASES = [
     ("Bilateral", 17, 2, 8, {"sigmaS": [1.0], "sigmaR": [0.02], "algorithm": [1]}, 120),
     ("Bilateral", 1, 3, 32, {"sigmaS": [1.0], "sigmaR": [0.02], "algorithm": [1]}, 0.25),
     ("Deband", 1, 1, 32, {"thr": [0.0], "grain": [0.0]}, 0.25),
+    ("DFTTest", 14, 14, 8, {"tbsize": 3}, 120),
+    ("DFTTest", 14, 14, 32, {"tbsize": 3}, 0.25),
+    ("DFTTest", 28, 28, 32, {"tbsize": 1}, 0.25, "yuv420"),
     # 4:2:0: the chroma planes are half as tall as the clip, so the 4x4 cases
     # run algorithm 1 on 2-row chroma (review.4 R1), processed or skipped.
     ("Bilateral", 4, 4, 8, {"sigmaS": [1.0], "sigmaR": [0.02], "algorithm": [1]}, 120, "yuv420"),

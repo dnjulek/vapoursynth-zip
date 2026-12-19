@@ -37,6 +37,7 @@ const modules = .{
     @import("avisynth/eedi3.zig").V,
     @import("avisynth/eedi3.zig").H,
     @import("avisynth/nnedi3.zig"),
+    @import("avisynth/dfttest.zig"),
     @import("avisynth/wnnm.zig").Main,
     @import("avisynth/wnnm.zig").Raw,
     @import("avisynth/image_read.zig"),
