@@ -2,19 +2,44 @@
 
 ## Unreleased
 
+Changes since 24.0.0.
+
 ### Added
 
-- **BilateralDirect** (`vszip.BilateralDirect` and `avszip_BilateralDirect`): CPU SIMD 2D spatial-range bilateral filter with importance-subsampled multi-ring circular disk tap schedule (exact full window for `radius <= 2`, subsampled beyond `2σ`) and optional joint `ref` guide clip. Supports 8–16-bit integer (native `peak = (1 << bits) - 1`), `f16` (VS), and `f32`.
-- **DebandPlacebo** (`vszip.DebandPlacebo` and `avszip_DebandPlacebo`): CPU SIMD port of libplacebo with multi-iteration PCG3D radial debanding, grain, and 4 dithering modes (blue noise, Bayer, ordered fixed, white noise). Supports 8–16-bit integer (native `peak = (1 << bits) - 1`), `f16` (hardware F16C RTZ), and `f32`.
+- **Vulkan 1.4 GPU backends and unified CPU/GPU residency dispatch (VapourSynth R82 / API 4.3):**
+  - Embeds 46 Zig-compiled, `spirv-opt`-optimized, `spirv-val`-validated Vulkan 1.4 SPIR-V compute kernels (`-Dvulkan=true` by default; `-Dvulkan=false` and AviSynth+ builds remain CPU-only).
+  - Dual CPU/GPU filters accept `vnode:all` and automatically dispatch to CPU or Vulkan GPU based on input frame residency (mixed CPU/GPU clip combinations are rejected): **DebandPlacebo**, **BilateralDirect**, **NNEDI3**, **EEDI3**, **EEDI3H**, **NLMeans**, **DFTTest**, **BM3D** (unified aggregated output), and **SSIMULACRA2**.
+  - GPU-only Vulkan filters (`vnode:gpu`):
+    - **GaussBlur** (`vszip.GaussBlur`): separable 2D Gaussian blur (`u8`–`u16`, `f16`, `f32`).
+    - **FGrain** (`vszip.FGrain`): film-grain synthesis (`GRAYS`, 32-bit float Gray).
+    - **Resample** (`vszip.Resample`): 2D separable and polar resampler (`u8`–`u16`, `f16`, `f32`).
+- **NNEDI3** (`vszip.NNEDI3` and `avszip_NNEDI3`, plus Vulkan GPU backend in VapourSynth):
+  - Edge-directed image doubler/deinterlacer with SIMD CPU backend (AVX-512F / AVX2 / SSE2 / NEON) and neuron-major INT16-HQ predictor (default on, with FP32 gating for sensitive nets and FP32 fallback).
+  - Bundles `nnedi3_weights.bin` with SHA-256 verification (installed beside the plugin on VapourSynth with optional `-Dembed_weights=true`; always embedded in `avszip.dll`).
+- **DFTTest** (`vszip.DFTTest` and `avszip_DFTTest`, plus Vulkan GPU backend in VapourSynth):
+  - 2D/3D frequency-domain denoiser with window functions 0–11, frequency curves, zero-mean window handling, and cross-block SIMD batching (AVX-512F / AVX2 / SSE2 / NEON). Supports 8–16-bit integer, `f16` (VS), and `f32`.
+- **DebandPlacebo** (`vszip.DebandPlacebo` and `avszip_DebandPlacebo`, plus Vulkan GPU backend in VapourSynth):
+  - CPU SIMD and Vulkan GPU port of libplacebo with multi-iteration PCG3D radial debanding, grain, and 4 dithering modes (blue noise, Bayer, ordered fixed, white noise). Supports 8–16-bit integer (native `peak = (1 << bits) - 1`), `f16` (VS), and `f32`.
+- **BilateralDirect** (`vszip.BilateralDirect` and `avszip_BilateralDirect`, plus Vulkan GPU backend in VapourSynth):
+  - CPU SIMD and Vulkan GPU 2D spatial-range bilateral filter with importance-subsampled multi-ring circular disk tap schedule (exact full window for `radius <= 2`, subsampled beyond `2σ`) and optional joint `ref` guide clip. Supports 8–16-bit integer (native `peak = (1 << bits) - 1`), `f16` (VS), and `f32`.
 
 ### Changed
 
+- **VapourSynth R82+ (API 4.3) required:** plugin now targets VapourSynth API 4.3 (`VapourSynth>=82` in `pyproject.toml`) via `vapoursynth-zig` 5.0.0 for `vnode:all` / `vnode:gpu` residency and Vulkan 1.4 interop.
 - **Renamed `Deband` → `DebandF3K`** (`vszip.DebandF3K` / `avszip_DebandF3K`) to distinguish the neo_f3kdb debander from `DebandPlacebo`.
 - **Renamed `Bilateral` → `BilateralRecursive`** (`vszip.BilateralRecursive` / `avszip_BilateralRecursive`) to distinguish the PBFIC / truncated recursive bilateral filter from `BilateralDirect`.
+- **Build & CI:** updated wheels and test workflows to Zig 0.17.1 with Vulkan SDK (`spirv-opt` / `spirv-val` / `spirv-dis` + `zig build audit-shaders`) and added macOS Apple Silicon (`macos-latest`) to the test matrix.
 
 ### Fixed
 
+- **EEDI3 / EEDI3H (VapourSynth and AviSynth+):** fixed subsampled chroma `mclip` coordinate mapping and odd-axis `vcheck` handling.
 - **DebandF3K (float):** scaled `sample_mode=6/7` float epsilons by `1/65535` so `f32` matches `u16` on gentle gradients.
+- **Packaging (`hatch_build.py`):** isolated per-variant Zig build prefixes so stale libraries in `zig-out` are not swept into built wheels.
+
+### Performance
+
+- **NNEDI3 (CPU):** added neuron-major INT16-HQ predictor (default on) alongside SIMD vectorization (AVX-512F / AVX2 / SSE2 / NEON).
+- **SIMD RTE rounding:** switched `vcl.pow` and `DebandF3K`'s angle-boost path to hardware round-to-nearest-even SIMD helpers (`simd.roundNearestEvenV` / `simd.cvtRoundI32`).
 
 ## 24.0.0
 
