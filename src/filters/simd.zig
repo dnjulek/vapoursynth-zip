@@ -915,25 +915,6 @@ pub inline fn roundNearestEvenV(comptime n: comptime_int, v: @Vector(n, f32)) @V
     return (v + magic) - magic;
 }
 
-/// Vector floor kept in the f32 domain (`vrndscaleps $9` on AVX-512F,
-/// `vroundps $9` on AVX, `@floor` portable twin elsewhere).
-pub inline fn floorV(comptime n: comptime_int, v: @Vector(n, f32)) @Vector(n, f32) {
-    const V = @Vector(n, f32);
-    if (comptime (n == 16 and use_avx512f)) {
-        return asm ("vrndscaleps $9, %[v], %[out]"
-            : [out] "=v" (-> V),
-            : [v] "v" (v),
-        );
-    }
-    if (comptime ((n == 4 or n == 8) and use_avx)) {
-        return asm ("vroundps $9, %[v], %[out]"
-            : [out] "=x" (-> V),
-            : [v] "x" (v),
-        );
-    }
-    return @floor(v);
-}
-
 /// IEEE 754 f32 -> f16 round-toward-zero (finite overflow clamps to 0x7BFF).
 pub inline fn f32ToF16Rtz(x: f32) u16 {
     const bits: u32 = @bitCast(x);

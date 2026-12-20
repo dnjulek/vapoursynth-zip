@@ -241,7 +241,7 @@ def test_int_parity_deband(make_clip, family_name, sample_mode, blur_first):
 )
 def test_int_parity_deband_placebo(make_clip, family_name, args):
     family = DEBAND_FAMILIES[family_name]
-    if args["threshold"] if "threshold" in args else 1000.0 < 1000.0:
+    if args.get("threshold", 1000.0) < 1000.0:
         # Lift from the lowest depth so hard threshold boundaries receive identical inputs.
         base_fmt = family[0][1]
         base = make_clip(base_fmt)

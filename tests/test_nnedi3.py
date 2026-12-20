@@ -8,7 +8,7 @@ from golden import Case, grid, sweep
 from helpers import assert_same_clip, diff, max_abs_diff, repack
 
 # NNEDI3 (default overflow-proof 14-bit INT16-HQ predictor, opt-out to exact
-# FP32 via int16_predictor=False matching znedi3 and vszipvk).
+# FP32 via int16_predictor=False matching znedi3).
 # Supports constant 8-16 bit integer, f16, and f32 across Gray/YUV/RGB.
 FLOAT_FMTS = [vs.GRAYS, vs.GRAYH, vs.YUV420PS, vs.YUV444PS, vs.RGBS]
 INT_FMTS = [vs.GRAY8, vs.GRAY16, vs.YUV420P10, vs.RGB24]

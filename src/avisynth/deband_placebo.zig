@@ -2,7 +2,7 @@
 //!   float[] "radius", float[] "grain", int[] "planes", bool "dither",
 //!   int "dither_algo")
 //!
-//! CPU SIMD port of libplacebo / `vszipvk.Deband` (`filters/deband_placebo.zig`),
+//! CPU SIMD port of libplacebo radial debanding (`filters/deband_placebo.zig`),
 //! bit-exact with `vszip.DebandPlacebo`. Supports 8–16-bit integer and 32-bit
 //! float planar Y, YUV(A), and RGB(A) clips; alpha passes through untouched.
 
@@ -24,9 +24,7 @@ const Data = struct {
     n_proc: usize = 0,
     cfg: core.Config = .{},
 
-    pub fn deinit(self: *Data) void {
-        self.cfg.deinit();
-    }
+    pub fn deinit(_: *Data) void {}
 
     fn process4(self: *const Data) [4]bool {
         return .{ self.process[0], self.process[1], self.process[2], false };
@@ -123,6 +121,11 @@ pub fn create(ctx: *avs.Create) !avs.Value {
     const vi = clip.videoInfo();
     const format = try hz.planarFormat(ctx, vi);
 
+    if (vi.width > core.max_dim or vi.height > core.max_dim) {
+        return ctx.fail("width and height must be <= 16777216.", .{});
+    }
+    // Assumes parent pitch fits in 32-bit element addressing (any real frame;
+    // a zero-copy Crop of a multi-GiB parent clip would exceed i32 stride*h).
     const padded_w: u64 = @intCast(common.ceilN(@intCast(vi.width), 64));
     const plane_elems: u64 = padded_w * @as(u64, @intCast(vi.height));
     if (plane_elems > math.maxInt(i32)) {
@@ -164,14 +167,13 @@ pub fn create(ctx: *avs.Create) !avs.Value {
     }
 
     const is_u8 = !format.isFloat() and format.bits == 8;
-    var cfg = core.Config.init(
+    const cfg = core.Config.init(
         plane_params,
         is_u8,
         @intCast(format.bits),
         dither,
         dither_algo,
-    ) catch return ctx.fail("out of memory.", .{});
-    errdefer cfg.deinit();
+    );
 
     const d: Data = .{
         .format = format,

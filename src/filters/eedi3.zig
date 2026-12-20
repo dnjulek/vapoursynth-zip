@@ -350,7 +350,7 @@ pub const Mask = struct {
 };
 
 /// Downsample one working mask row `mrow` from `m` into `dst[0..L]` by OR-ing each
-/// spatially aligned `2^sub_w x 2^sub_h` block (matches `vszipvk`'s `packMaskWord`).
+/// spatially aligned `2^sub_w x 2^sub_h` block.
 pub fn downsampleMaskRow(dst: []u8, m: Mask, mrow: u32, L: u32) void {
     const one: u32 = 1;
     const ny = one << m.sub_h;

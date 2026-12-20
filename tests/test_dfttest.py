@@ -12,7 +12,6 @@ Contract (src/vapoursynth/dfttest.zig, src/filters/dfttest.zig, src/filters/dftt
 
 import hashlib
 import math
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -291,59 +290,6 @@ def test_byte_exact_cross_isa_hashes(core, xisa_expected, case_id, fmt_name, w, 
     with src.vszip.DFTTest(**kw).get_frame(3) as out:
         digest = hashlib.sha256(np.ascontiguousarray(np.asarray(out[0])).tobytes()).hexdigest()
     assert digest == xisa_expected[case_id]
-
-
-# --- optional parity against vszipvk / vszipcu if available -----------------
-
-
-def _try_load_vszipvk(core: vs.Core):
-    if hasattr(core, "vszipvk"):
-        return core.vszipvk
-    cand = Path(r"D:\dev\gpu\vapoursynth-zipvk\zig-out\bin\vszipvk.dll")
-    if cand.is_file():
-        try:
-            core.std.LoadPlugin(str(cand))
-            return core.vszipvk
-        except vs.Error:
-            return None
-    return None
-
-
-@pytest.mark.parametrize(
-    "kw",
-    [
-        dict(tbsize=1),
-        dict(tbsize=3),
-        dict(tbsize=5),
-        dict(tbsize=7),
-        dict(sosize=0),
-        dict(sosize=8),
-        dict(ftype=0, f0beta=0.5),
-        dict(ftype=0, f0beta=0.7),
-        dict(ftype=2, sigma=0.8),
-        dict(ftype=3, sigma=0.5, sigma2=1.2, pmin=1.0, pmax=100.0),
-        dict(ftype=4, sigma=1.0, pmin=1.0, pmax=200.0),
-        dict(zmean=0),
-        dict(swin=4, twin=4, sbeta=3.0, tbeta=2.0),
-        dict(slocation=[0.0, 2.0, 0.5, 8.0, 1.0, 16.0], ssystem=0),
-        dict(slocation=[0.0, 2.0, 0.5, 8.0, 1.0, 16.0], ssystem=1),
-    ],
-)
-def test_parity_against_vszipvk_if_available(core, grays, kw):
-    vk_ns = _try_load_vszipvk(core)
-    if vk_ns is None:
-        pytest.skip("vszipvk not installed")
-    cpu = grays.vszip.DFTTest(**kw)
-    gpu = vk_ns.DFTTest(grays, **kw).std.GPUDownload()
-    with cpu.get_frame(2) as fc, gpu.get_frame(2) as fg:
-        diffs = np.abs(np.asarray(fc[0]) - np.asarray(fg[0]))
-        if kw.get("ftype") == 3:
-            # Discontinuous step (pmin <= psd <= pmax): a 1-ULP psd difference can flip a single bin
-            # in one 16x16 block (affecting <= 256 pixels of the 128x96 frame).
-            assert float(np.max(diffs)) <= 1e-4, f"max diff {np.max(diffs)} vs vszipvk for {kw}"
-            assert float(np.sqrt(np.mean(diffs.astype(np.float64) ** 2))) <= 5e-6
-        else:
-            assert float(np.max(diffs)) <= 2e-6, f"max diff {np.max(diffs)} vs vszipvk for {kw}"
 
 
 # --- validation / format rejection (D2 + D4) --------------------------------

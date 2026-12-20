@@ -1,9 +1,9 @@
-//! DebandPlacebo: CPU SIMD port of libplacebo / `vszipvk.Deband`.
+//! DebandPlacebo: CPU SIMD port of libplacebo radial debanding.
 //!
 //! Host-independent kernel (shared by VapourSynth `vszip.DebandPlacebo` and
 //! AviSynth+ `avszip_DebandPlacebo`). Supports 8–16-bit integer (`u8`, `u16`
 //! with arbitrary `bits` in 8..16 via `peak = (1 << bits) - 1`), `f16`
-//! (hardware F16C RTZ matching GPU `vszipvk.Deband` 0 ULP), and `f32`.
+//! (hardware F16C RTZ), and `f32`.
 //!
 //! Core optimizations:
 //! - Row-hoisted `V`-wide PCG3D (`V=16` AVX-512, `V=8` AVX2+FMA, `V=4` SSE2/NEON)
@@ -19,11 +19,14 @@ const std = @import("std");
 const math = std.math;
 const common = @import("../common.zig");
 const simd = @import("simd.zig");
+const lut = @import("deband_placebo_lut.zig");
 
 pub const allocator = common.kernel_allocator;
 
 pub const max_iterations: u32 = 32;
 pub const max_param_float: f64 = 1.0e6;
+/// Upper bound on width and height so `f32(w - 1)` and `px_f_v += V` stay exact.
+pub const max_dim: i32 = 1 << 24;
 
 pub const V: comptime_int = if (simd.use_avx512f) 16 else if (simd.use_avx2 and simd.has_fma) 8 else 4;
 const F32V = @Vector(V, f32);
@@ -33,13 +36,9 @@ const U32V = @Vector(V, u32);
 const inv_u32: f32 = 0x1p-32;
 const inv_u24: f32 = 0x1p-24;
 
-// Padded 64x(64+16) dither LUT so `row[gx & 63 ..][0..V]` is always a single
-// contiguous vector load with zero wrap branches (V <= 16).
-const dlut_sizeb = 6;
-const dlut_size = 1 << dlut_sizeb;
-const dlut_len = dlut_size * dlut_size;
-const dlut_stride = dlut_size + 16;
-const dlut_padded_len = dlut_size * dlut_stride;
+const dlut_size = lut.dlut_size;
+const dlut_len = lut.dlut_len;
+const dlut_stride = lut.dlut_stride;
 
 pub const DitherAlgo = enum(u32) {
     blue_noise = 0,
@@ -60,7 +59,7 @@ pub const Config = struct {
     dither_on: bool = false,
     dither_algo: DitherAlgo = .blue_noise,
     bits: u6 = 8,
-    dlut: ?[]align(64) f32 = null,
+    dlut: ?[*]const f32 = null,
 
     pub fn init(
         plane: [3]PlaneParams,
@@ -68,39 +67,21 @@ pub const Config = struct {
         bits: u6,
         dither: bool,
         dither_algo: DitherAlgo,
-    ) error{OutOfMemory}!Config {
-        var cfg: Config = .{
+    ) Config {
+        const dither_on = dither and is_u8;
+        return .{
             .plane = plane,
-            .dither_on = dither and is_u8,
+            .dither_on = dither_on,
             .dither_algo = dither_algo,
             .bits = bits,
-            .dlut = null,
+            .dlut = if (!dither_on)
+                null
+            else switch (dither_algo) {
+                .blue_noise => &lut.blue_noise_lut,
+                .bayer => &lut.bayer_lut,
+                .fixed, .white => null,
+            },
         };
-        if (cfg.dither_on and (dither_algo == .blue_noise or dither_algo == .bayer)) {
-            const raw = try allocator.alloc(f32, dlut_len);
-            defer allocator.free(raw);
-            if (dither_algo == .blue_noise) {
-                try generateBlueNoise(raw);
-            } else {
-                generateBayer(raw);
-            }
-            const padded = try allocator.alignedAlloc(f32, .@"64", dlut_padded_len);
-            for (0..dlut_size) |row| {
-                const src_r = raw[row * dlut_size ..][0..dlut_size];
-                const dst_r = padded[row * dlut_stride ..][0..dlut_stride];
-                @memcpy(dst_r[0..dlut_size], src_r);
-                @memcpy(dst_r[dlut_size..dlut_stride], src_r[0..16]);
-            }
-            cfg.dlut = padded;
-        }
-        return cfg;
-    }
-
-    pub fn deinit(self: *Config) void {
-        if (self.dlut) |buf| {
-            allocator.free(buf);
-            self.dlut = null;
-        }
     }
 };
 
@@ -200,7 +181,7 @@ pub inline fn sinCosFromU32Scalar(st1: u32) struct { s: f32, c: f32 } {
 }
 
 // ---------------------------------------------------------------------------
-// PCG3D PRNG (Mark Jarzynski & Marc Olano, matching GPU vszipvk)
+// PCG3D PRNG (Mark Jarzynski & Marc Olano)
 // ---------------------------------------------------------------------------
 
 pub inline fn pcg3dScalar(v_in: [3]u32) [3]u32 {
@@ -277,143 +258,8 @@ inline fn pcg3dFirstGrainVec(x_lcg: U32V, y0: U32V, z0: U32V, yz: U32V) U32V {
 }
 
 // ---------------------------------------------------------------------------
-// Blue noise & Bayer 64x64 LUT generation (init-only; verbatim vszipvk)
 // ---------------------------------------------------------------------------
-
-// MSVC/UCRT rand() LCG for void-and-cluster tie-breaks (matching libplacebo/vszipvk).
-const CrtRand = struct {
-    state: u32 = 1,
-    fn next(self: *CrtRand) u32 {
-        self.state = self.state *% 214013 +% 2531011;
-        return (self.state >> 16) & 0x7fff;
-    }
-};
-
-// Init-only CRT exp/log so void-and-cluster ties match libplacebo / vszipvk bit-exact.
-const libm = struct {
-    extern "c" fn exp(x: f64) f64;
-    extern "c" fn log(x: f64) f64;
-};
-
-const u64_max_f: f64 = 18446744073709551616.0;
-const bn_radius = dlut_size / 2 - 1;
-const bn_middle = bn_radius | (bn_radius << dlut_sizeb);
-const bn_gsize = bn_radius * 2 + 1;
-const bn_gsize2 = bn_gsize * bn_gsize;
-
-fn bnXY(x: usize, y: usize) usize {
-    return x | (y << dlut_sizeb);
-}
-
-const BnCtx = struct {
-    gauss: [dlut_len]u64,
-    randomat: [dlut_len]u32,
-    calcmat: [dlut_len]bool,
-    gaussmat: [dlut_len]u64,
-    unimat: [dlut_len]u32,
-    rng: CrtRand,
-};
-
-fn bnMakegauss(k: *BnCtx) void {
-    @memset(&k.gauss, 0);
-    const sigma = -libm.log(1.5 / u64_max_f * @as(f64, bn_gsize2)) / @as(f64, bn_radius);
-    var gy: usize = 0;
-    while (gy <= bn_radius) : (gy += 1) {
-        var gx: usize = 0;
-        while (gx <= gy) : (gx += 1) {
-            const cx: i64 = @as(i64, @intCast(gx)) - bn_radius;
-            const cy: i64 = @as(i64, @intCast(gy)) - bn_radius;
-            const sq: f64 = @floatFromInt(cx * cx + cy * cy);
-            const e = libm.exp(-@sqrt(sq) * sigma);
-            const v: u64 = @intFromFloat(e / @as(f64, bn_gsize2) * u64_max_f);
-            const g1 = bn_gsize - 1;
-            k.gauss[bnXY(gx, gy)] = v;
-            k.gauss[bnXY(gy, gx)] = v;
-            k.gauss[bnXY(gx, g1 - gy)] = v;
-            k.gauss[bnXY(gy, g1 - gx)] = v;
-            k.gauss[bnXY(g1 - gx, gy)] = v;
-            k.gauss[bnXY(g1 - gy, gx)] = v;
-            k.gauss[bnXY(g1 - gx, g1 - gy)] = v;
-            k.gauss[bnXY(g1 - gy, g1 - gx)] = v;
-        }
-    }
-}
-
-fn bnSetbit(k: *BnCtx, c: usize) void {
-    if (k.calcmat[c]) return;
-    k.calcmat[c] = true;
-    var m: usize = 0;
-    var g: usize = (bn_middle + dlut_len - c) & (dlut_len - 1);
-    while (g < dlut_len) : (g += 1) {
-        k.gaussmat[m] += k.gauss[g];
-        m += 1;
-    }
-    g = 0;
-    while (m < dlut_len) : (m += 1) {
-        k.gaussmat[m] += k.gauss[g];
-        g += 1;
-    }
-}
-
-fn bnGetmin(k: *BnCtx) usize {
-    var min: u64 = math.maxInt(u64);
-    var resnum: u32 = 0;
-    for (0..dlut_len) |c| {
-        if (k.calcmat[c]) continue;
-        const total = k.gaussmat[c];
-        if (total <= min) {
-            if (total != min) {
-                min = total;
-                resnum = 0;
-            }
-            k.randomat[resnum] = @intCast(c);
-            resnum += 1;
-        }
-    }
-    if (resnum == 1) return k.randomat[0];
-    if (resnum == dlut_len) return dlut_len / 2;
-    return k.randomat[k.rng.next() % resnum];
-}
-
-pub fn generateBlueNoise(data: []f32) error{OutOfMemory}!void {
-    const k = try allocator.create(BnCtx);
-    defer allocator.destroy(k);
-    k.rng = .{};
-    @memset(&k.calcmat, false);
-    @memset(&k.gaussmat, 0);
-    bnMakegauss(k);
-    for (0..dlut_len) |c| {
-        const r = bnGetmin(k);
-        bnSetbit(k, r);
-        k.unimat[r] = @intCast(c);
-    }
-    const inv: f32 = 1.0 / @as(f32, @floatFromInt(dlut_len));
-    for (0..dlut_size) |y| {
-        for (0..dlut_size) |x| {
-            data[x + y * dlut_size] = @as(f32, @floatFromInt(k.unimat[bnXY(x, y)])) * inv;
-        }
-    }
-}
-
-pub fn generateBayer(data: []f32) void {
-    data[0] = 0.0;
-    var sz: usize = 1;
-    while (sz < dlut_size) : (sz *= 2) {
-        for (0..sz) |y| {
-            for (0..sz) |x| {
-                const pos = y * dlut_size + x;
-                const offs = [3]usize{ sz * dlut_size + sz, sz, sz * dlut_size };
-                for (offs, 1..) |off, i| {
-                    const inc = @as(f64, @floatFromInt(i)) / (4.0 * @as(f64, @floatFromInt(sz * sz)));
-                    data[pos + off] = @floatCast(@as(f64, data[pos]) + inc);
-                }
-            }
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// 8-bit dithering (4 modes matching vszipvk / libplacebo)
+// 8-bit dithering (4 modes matching libplacebo)
 // ---------------------------------------------------------------------------
 
 inline fn ditherBiasScalar(gx: u32, gy: u32, algo: DitherAlgo, dlut: ?[*]const f32) f32 {
@@ -443,7 +289,8 @@ inline fn ditherQuant8Scalar(res_nat: f32, gx: u32, gy: u32, algo: DitherAlgo, d
     const bias = ditherBiasScalar(gx, gy, algo, dlut);
     const norm = res_nat * (1.0 / 255.0);
     const r = if (@abs(norm) < 1e-5) @as(f32, 0.0) else norm;
-    const q = @floor(simd.madd(f32, 255.0, r, bias));
+    // trunc(clamp(v, 0, 255)) == trunc(clamp(floor(v), 0, 255)) for all finite v and NaN.
+    const q = simd.madd(f32, 255.0, r, bias);
     const qi: u32 = @intFromFloat(@min(@max(q, 0.0), 255.0));
     return @truncate(qi);
 }
@@ -494,7 +341,7 @@ inline fn ditherQuant8Vec(
     const zero: F32V = @splat(0.0);
     const norm = res_nat * @as(F32V, @splat(1.0 / 255.0));
     const r = @select(f32, @abs(norm) < @as(F32V, @splat(1e-5)), zero, norm);
-    const q = simd.floorV(V, simd.madd(F32V, @splat(255.0), r, bias));
+    const q = simd.madd(F32V, @splat(255.0), r, bias);
     const qi: U32V = @bitCast(cvtTruncI32(@min(@max(q, zero), @as(F32V, @splat(255.0)))));
     const out: @Vector(V, u8) = @truncate(qi);
     return out;
@@ -595,10 +442,11 @@ inline fn debandStep(
         yp_v = cvtTruncI32(py_f_v + dy);
         yn_v = cvtTruncI32(py_f_v - dy);
     } else {
-        xp_v = cvtTruncI32(@min(@max(simd.floorV(V, px_f_v + dx), zero_v), max_x_v));
-        xn_v = cvtTruncI32(@min(@max(simd.floorV(V, px_f_v - dx), zero_v), max_x_v));
-        yp_v = cvtTruncI32(@min(@max(simd.floorV(V, py_f_v + dy), zero_v), max_y_v));
-        yn_v = cvtTruncI32(@min(@max(simd.floorV(V, py_f_v - dy), zero_v), max_y_v));
+        // trunc(clamp(v, 0, M)) == trunc(clamp(floor(v), 0, M)) for integer M >= 0.
+        xp_v = cvtTruncI32(@min(@max(px_f_v + dx, zero_v), max_x_v));
+        xn_v = cvtTruncI32(@min(@max(px_f_v - dx, zero_v), max_x_v));
+        yp_v = cvtTruncI32(@min(@max(py_f_v + dy, zero_v), max_y_v));
+        yn_v = cvtTruncI32(@min(@max(py_f_v - dy, zero_v), max_y_v));
     }
     const avg = load4CornersAvg(T, src, xp_v, xn_v, yp_v *% stride_v, yn_v *% stride_v);
     const bound: F32V = @splat(bound_i);
@@ -681,7 +529,7 @@ fn processRowRange(
             inline for (1..fixed_iters + 1) |i| {
                 st = if (i == 1) pcg3dFirstVec(x_lcg, y0_v, z0_v, yz_v) else pcg3dVec(st);
                 const fi: f32 = @floatFromInt(i);
-                res = debandStep(T, interior, src, res, st[0], st[1], px_f_v, py_f_v, max_x_v, max_y_v, stride_v, fi * p.radius, threshold_s * (1.0 / fi));
+                res = debandStep(T, interior, src, res, st[0], st[1], px_f_v, py_f_v, max_x_v, max_y_v, stride_v, fi * p.radius, threshold_s / fi);
             }
         } else if (p.iterations > 0) {
             var i: u32 = 1;
@@ -752,10 +600,10 @@ fn processRowRange(
                 const sc = sinCosFromU32Scalar(state[1]);
                 const dx = dist * sc.c;
                 const dy = dist * sc.s;
-                const xp: usize = @intFromFloat(@min(@max(@floor(px_f + dx), 0.0), max_x_f));
-                const xn: usize = @intFromFloat(@min(@max(@floor(px_f - dx), 0.0), max_x_f));
-                const yp: usize = @as(usize, @intFromFloat(@min(@max(@floor(py_f + dy), 0.0), max_y_f))) * src_stride;
-                const yn: usize = @as(usize, @intFromFloat(@min(@max(@floor(py_f - dy), 0.0), max_y_f))) * src_stride;
+                const xp: usize = @intFromFloat(@min(@max(px_f + dx, 0.0), max_x_f));
+                const xn: usize = @intFromFloat(@min(@max(px_f - dx, 0.0), max_x_f));
+                const yp: usize = @as(usize, @intFromFloat(@min(@max(py_f + dy, 0.0), max_y_f))) * src_stride;
+                const yn: usize = @as(usize, @intFromFloat(@min(@max(py_f - dy, 0.0), max_y_f))) * src_stride;
                 const avg: f32 = if (comptime T == u8 or T == u16) blk: {
                     const s0: i32 = src[yp + xp];
                     const s1: i32 = src[yp + xn];
@@ -769,8 +617,7 @@ fn processRowRange(
                     const f3: f32 = if (comptime T == f16) @floatCast(src[yn + xp]) else src[yn + xp];
                     break :blk (((f0 + f1) + f2) + f3) * 0.25;
                 };
-                const bound = if (comptime fixed_iters > 0) threshold_s * (1.0 / fi) else threshold_s / fi;
-                res = if (@abs(res - avg) > bound) res else avg;
+                res = if (@abs(res - avg) > threshold_s / fi) res else avg;
             }
         }
         if (comptime has_grain) {
@@ -815,13 +662,20 @@ fn processPlaneTiled(
     algo: DitherAlgo,
     dlut: ?[*]const f32,
 ) void {
-    const max_dim: u32 = @max(w, h);
+    const max_dim_u: u32 = @max(w, h);
     const margin_f: f64 = @as(f64, @floatFromInt(p.iterations)) * @as(f64, p.radius) + 1.0;
-    const margin: u32 = if (margin_f >= @as(f64, @floatFromInt(max_dim))) max_dim else @intFromFloat(@ceil(margin_f));
+    const margin: u32 = if (margin_f >= @as(f64, @floatFromInt(max_dim_u))) max_dim_u else @intFromFloat(@ceil(margin_f));
     const y_in_start: u32 = @min(margin, h);
     const y_in_end: u32 = if (h > margin) h - margin else 0;
-    const x_in_start: u32 = @min(margin, w);
-    const x_in_end: u32 = if (w > margin) w - margin else 0;
+    // Align interior x bounds to multiples of V so neither the left border strip
+    // nor any interior tile pays a scalar tail; only the true `w % V` end runs scalar.
+    const x_in_raw: u32 = @min(margin, w);
+    const x_in_start: u32 = @min(std.mem.alignForward(u32, x_in_raw, V), w);
+    const x_in_end_raw: u32 = if (w > margin) w - margin else 0;
+    const x_in_end: u32 = if (x_in_end_raw > x_in_start)
+        x_in_start + ((x_in_end_raw - x_in_start) & ~@as(u32, V - 1))
+    else
+        x_in_start;
 
     if (y_in_start >= y_in_end or x_in_start >= x_in_end) {
         for (0..h) |gy_u| {
@@ -901,7 +755,7 @@ pub fn processPlane(
     else
         1.0;
 
-    const dlut_ptr: ?[*]const f32 = if (cfg.dlut) |buf| buf.ptr else null;
+    const dlut_ptr: ?[*]const f32 = cfg.dlut;
     const dm: i32 = if (comptime T == u8)
         (if (!do_dither) -1 else if (cfg.dither_algo == .blue_noise or cfg.dither_algo == .bayer) 0 else 2)
     else
@@ -978,44 +832,146 @@ test "f32ToF16RtzV matches scalar f32ToF16Rtz" {
     }
 }
 
-test "generateBlueNoise and generateBayer are uniform permutations of [0, 1)" {
-    var bn: [dlut_len]f32 = undefined;
-    try generateBlueNoise(&bn);
-    var seen_bn: [dlut_len]bool = @splat(false);
-    for (bn) |v| {
-        const idx: usize = @intFromFloat(@round(v * @as(f32, @floatFromInt(dlut_len))));
-        try std.testing.expect(!seen_bn[idx]);
-        seen_bn[idx] = true;
-    }
-
-    var bay: [dlut_len]f32 = undefined;
-    generateBayer(&bay);
-    var seen_bay: [dlut_len]bool = @splat(false);
-    for (bay) |v| {
-        const idx: usize = @intFromFloat(@round(v * @as(f32, @floatFromInt(dlut_len))));
-        try std.testing.expect(!seen_bay[idx]);
-        seen_bay[idx] = true;
+test "static blue-noise and Bayer LUTs are uniform permutations with wrap padding" {
+    inline for (.{ lut.blue_noise_lut, lut.bayer_lut }) |tbl| {
+        var seen: [dlut_len]bool = @splat(false);
+        for (0..dlut_size) |y| {
+            for (0..dlut_size) |x| {
+                const v = tbl[y * dlut_stride + x];
+                const idx: usize = @intFromFloat(@round(v * @as(f32, @floatFromInt(dlut_len))));
+                try std.testing.expect(!seen[idx]);
+                seen[idx] = true;
+            }
+            for (0..16) |k| {
+                try std.testing.expectEqual(tbl[y * dlut_stride + k], tbl[y * dlut_stride + dlut_size + k]);
+            }
+        }
     }
 }
 
-test "processPlane handles tiny 1x1, odd widths, separate strides, and 10-bit peak" {
-    var cfg = try Config.init(.{ .{}, .{}, .{} }, false, 10, false, .blue_noise);
-    defer cfg.deinit();
+fn scalarOraclePixel(
+    comptime T: type,
+    src: [*]const T,
+    w: u32,
+    h: u32,
+    src_stride: u32,
+    gx: u32,
+    gy: u32,
+    p: PlaneParams,
+    peak_f: f32,
+    zseed: u32,
+    apply_dither: bool,
+    algo: DitherAlgo,
+    dlut: ?[*]const f32,
+) T {
+    const scale_p: f32 = if (comptime T == u8 or T == u16) peak_f else 1.0;
+    const threshold_s = (p.threshold / 1000.0) * scale_p;
+    const grain_s = (p.grain / 1000.0) * scale_p;
+    const max_x_f: f32 = @floatFromInt(w - 1);
+    const max_y_f: f32 = @floatFromInt(h - 1);
+    var state = [3]u32{ gx, gy, zseed };
+    var res: f32 = switch (T) {
+        u8, u16 => @floatFromInt(src[@as(usize, gy) * src_stride + gx]),
+        f16 => @floatCast(src[@as(usize, gy) * src_stride + gx]),
+        f32 => src[@as(usize, gy) * src_stride + gx],
+        else => @compileError("unsupported sample type"),
+    };
+    const px_f = @as(f32, @floatFromInt(gx)) + 0.5;
+    const py_f = @as(f32, @floatFromInt(gy)) + 0.5;
+    var i: u32 = 1;
+    while (i <= p.iterations) : (i += 1) {
+        state = pcg3dScalar(state);
+        const fi: f32 = @floatFromInt(i);
+        const dist = (@as(f32, @floatFromInt(state[0] >> 8)) * inv_u24) * (fi * p.radius);
+        const sc = sinCosFromU32Scalar(state[1]);
+        const dx = dist * sc.c;
+        const dy = dist * sc.s;
+        const xp: usize = @intFromFloat(@min(@max(@floor(px_f + dx), 0.0), max_x_f));
+        const xn: usize = @intFromFloat(@min(@max(@floor(px_f - dx), 0.0), max_x_f));
+        const yp: usize = @as(usize, @intFromFloat(@min(@max(@floor(py_f + dy), 0.0), max_y_f))) * src_stride;
+        const yn: usize = @as(usize, @intFromFloat(@min(@max(@floor(py_f - dy), 0.0), max_y_f))) * src_stride;
+        const avg: f32 = if (comptime T == u8 or T == u16) blk: {
+            const s0: i32 = src[yp + xp];
+            const s1: i32 = src[yp + xn];
+            const s2: i32 = src[yn + xn];
+            const s3: i32 = src[yn + xp];
+            break :blk @as(f32, @floatFromInt((s0 + s1) + (s2 + s3))) * 0.25;
+        } else blk: {
+            const f0: f32 = if (comptime T == f16) @floatCast(src[yp + xp]) else src[yp + xp];
+            const f1: f32 = if (comptime T == f16) @floatCast(src[yp + xn]) else src[yp + xn];
+            const f2: f32 = if (comptime T == f16) @floatCast(src[yn + xn]) else src[yn + xn];
+            const f3: f32 = if (comptime T == f16) @floatCast(src[yn + xp]) else src[yn + xp];
+            break :blk (((f0 + f1) + f2) + f3) * 0.25;
+        };
+        res = if (@abs(res - avg) > threshold_s / fi) res else avg;
+    }
+    if (p.grain > 0.0) {
+        state = pcg3dScalar(state);
+        const g0 = @as(f32, @floatFromInt(state[0] >> 8)) * inv_u24;
+        res = simd.madd(f32, @min(@abs(res), grain_s), g0 - 0.5, res);
+    }
+    return switch (T) {
+        u8 => if (apply_dither) ditherQuant8Scalar(res, gx, gy, algo, dlut) else @intFromFloat(simd.roundNearestEven(@min(@max(res, 0.0), peak_f))),
+        u16 => @intFromFloat(simd.roundNearestEven(@min(@max(res, 0.0), peak_f))),
+        f16 => @bitCast(simd.f32ToF16Rtz(res)),
+        f32 => res,
+        else => @compileError("unsupported sample type"),
+    };
+}
+
+test "processPlane matches scalar oracle bit-exact across tiny 1x1, odd widths, and separate strides" {
+    const p1: PlaneParams = .{ .iterations = 1, .threshold = 3.0, .radius = 4.0, .grain = 4.0 };
+    const p3: PlaneParams = .{ .iterations = 3, .threshold = 4.5, .radius = 3.0, .grain = 6.0 };
 
     // 1x1 tiny frame
+    const cfg1 = Config.init(.{ p1, p1, p1 }, false, 10, false, .blue_noise);
     const s1 = [_]u16{512};
     var d1 = [_]u16{0};
-    processPlane(u16, &cfg, 0, &s1, &d1, 1, 1, 1, 1, 0, false);
-    try std.testing.expect(d1[0] <= 1023);
+    processPlane(u16, &cfg1, 0, &s1, &d1, 1, 1, 1, 1, 0, false);
+    try std.testing.expectEqual(scalarOraclePixel(u16, &s1, 1, 1, 1, 0, 0, p1, 1023.0, 0, false, .blue_noise, null), d1[0]);
 
-    // Odd 37x19 with distinct src_stride=48, dst_stride=64
-    var src: [19 * 48]u16 = @splat(500);
-    var dst: [19 * 64]u16 = @splat(0);
-    for (0..19) |y| for (0..37) |x| {
-        src[y * 48 + x] = @intCast((x * 11 + y * 17) % 1024);
+    // Odd 37x19 with distinct src_stride=48, dst_stride=64 (exercises interior + borders + tail)
+    const w: u32 = 37;
+    const h: u32 = 19;
+    const ss: u32 = 48;
+    const ds: u32 = 64;
+
+    // 10-bit u16 (iter=3)
+    const cfg10 = Config.init(.{ p3, p3, p3 }, false, 10, false, .blue_noise);
+    var src10: [h * ss]u16 = @splat(500);
+    var dst10: [h * ds]u16 = @splat(0);
+    for (0..h) |y| for (0..w) |x| {
+        src10[y * ss + x] = @intCast((x * 11 + y * 17) % 1024);
     };
-    processPlane(u16, &cfg, 0, &src, &dst, 37, 19, 48, 64, 3, false);
-    for (0..19) |y| for (0..37) |x| {
-        try std.testing.expect(dst[y * 64 + x] <= 1023);
+    processPlane(u16, &cfg10, 0, &src10, &dst10, w, h, ss, ds, 3, false);
+    for (0..h) |y| for (0..w) |x| {
+        const want = scalarOraclePixel(u16, &src10, w, h, ss, @intCast(x), @intCast(y), p3, 1023.0, 3, false, .blue_noise, null);
+        try std.testing.expectEqual(want, dst10[y * ds + x]);
+    };
+
+    // 8-bit u8 with blue-noise dither
+    const cfg8 = Config.init(.{ p1, p1, p1 }, true, 8, true, .blue_noise);
+    var src8: [h * ss]u8 = @splat(100);
+    var dst8: [h * ds]u8 = @splat(0);
+    for (0..h) |y| for (0..w) |x| {
+        src8[y * ss + x] = @intCast((x * 7 + y * 13) % 256);
+    };
+    processPlane(u8, &cfg8, 0, &src8, &dst8, w, h, ss, ds, 5, true);
+    for (0..h) |y| for (0..w) |x| {
+        const want = scalarOraclePixel(u8, &src8, w, h, ss, @intCast(x), @intCast(y), p1, 255.0, 5, true, .blue_noise, cfg8.dlut);
+        try std.testing.expectEqual(want, dst8[y * ds + x]);
+    };
+
+    // f32
+    const cfgf = Config.init(.{ p1, p1, p1 }, false, 32, false, .blue_noise);
+    var srcf: [h * ss]f32 = @splat(0.5);
+    var dstf: [h * ds]f32 = @splat(0.0);
+    for (0..h) |y| for (0..w) |x| {
+        srcf[y * ss + x] = @as(f32, @floatFromInt((x * 9 + y * 5) % 256)) / 255.0;
+    };
+    processPlane(f32, &cfgf, 0, &srcf, &dstf, w, h, ss, ds, 7, false);
+    for (0..h) |y| for (0..w) |x| {
+        const want = scalarOraclePixel(f32, &srcf, w, h, ss, @intCast(x), @intCast(y), p1, 1.0, 7, false, .blue_noise, null);
+        try std.testing.expectEqual(@as(u32, @bitCast(want)), @as(u32, @bitCast(dstf[y * ds + x])));
     };
 }

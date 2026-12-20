@@ -26,6 +26,7 @@ const kernels = .{
     @import("filters/deband_float.zig"),
     @import("filters/deband_int.zig"),
     @import("filters/deband_placebo.zig"),
+    @import("filters/deband_placebo_lut.zig"),
     @import("filters/deband_setup.zig"),
     @import("filters/dfttest.zig"),
     @import("filters/dfttest_tables.zig"),

@@ -1,6 +1,6 @@
 //! VapourSynth adapter for `vszip.DebandPlacebo`.
 //!
-//! CPU SIMD port of libplacebo / `vszipvk.Deband` supporting constant 8–16-bit
+//! CPU SIMD port of libplacebo radial debanding supporting constant 8–16-bit
 //! integer, 16-bit half-float, and 32-bit float Gray/YUV/RGB clips. Unprocessed
 //! planes are aliased zero-copy; `planes=[]` passes through the input node.
 
@@ -29,7 +29,6 @@ const Data = struct {
     cfg: core.Config = .{},
 
     fn deinit(self: *Data, vsapi: *const vs.API) void {
-        self.cfg.deinit();
         if (self.node) |n| vsapi.freeNode.?(n);
     }
 };
@@ -213,10 +212,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core_ptr: ?*vs.
         @intCast(vf.bitsPerSample),
         dither,
         dither_algo,
-    ) catch {
-        map_out.setError(filter_name ++ ": out of memory.");
-        return;
-    };
+    );
 
     const data = allocator.create(Data) catch {
         map_out.setError(filter_name ++ ": out of memory.");

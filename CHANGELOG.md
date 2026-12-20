@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **DebandPlacebo** (`vszip.DebandPlacebo` and `avszip_DebandPlacebo`): CPU SIMD port of libplacebo with multi-iteration PCG3D radial debanding, grain, and 4 dithering modes (blue noise, Bayer, ordered fixed, white noise). Supports 8–16-bit integer (native `peak = (1 << bits) - 1`), `f16` (hardware F16C RTZ), and `f32`.
+
+### Changed
+
+- **Renamed `Deband` → `DebandF3K`** (`vszip.DebandF3K` / `avszip_DebandF3K`) to distinguish the neo_f3kdb debander from `DebandPlacebo`.
+
+### Fixed
+
+- **DebandF3K (float):** scaled `sample_mode=6/7` float epsilons by `1/65535` so `f32` matches `u16` on gentle gradients.
+
 ## 24.0.0
 
 Changes since 23.1.0.

@@ -1,11 +1,11 @@
-"""DebandPlacebo (CPU SIMD port of libplacebo / vszipvk.Deband) tests.
+"""DebandPlacebo (CPU SIMD port of libplacebo debanding) tests.
 
 Contract (src/vapoursynth/deband_placebo.zig, src/filters/deband_placebo.zig):
 - Constant format 8-16 bit integer (native peak = (1<<bits)-1), 16-bit half float
-  (RTZ matching GPU), and 32-bit float across Gray/YUV/RGB.
+  (IEEE RTZ), and 32-bit float across Gray/YUV/RGB.
 - Unprocessed planes are aliased zero-copy; `planes=[]` passes through the input node.
 - Dithering (`dither=True`, `dither_algo` in 0..3) applies only on u8 first processed
-  plane (`r == 0`), matching vszipvk.Deband / vs-placebo.
+  plane (`r == 0`), matching vs-placebo.
 - Deterministic pure-SIMD math (30-bit integer-quadrant sinCosFromU32 + scalar tail
   parity) guarantees byte-identical output across FMA targets (AVX2 haswell and
   AVX-512 znver4-sse4a).
@@ -13,7 +13,6 @@ Contract (src/vapoursynth/deband_placebo.zig, src/filters/deband_placebo.zig):
 
 import hashlib
 import math
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -120,7 +119,7 @@ def test_dither_u8_first_processed_plane_only(make_clip):
     with on.get_frame(0) as fon, off.get_frame(0) as foff:
         # Plane 0 (r == 0) is dithered
         assert not np.array_equal(np.asarray(fon[0]), np.asarray(foff[0]))
-        # Planes 1 and 2 (r == 1, 2) are NOT dithered, matching vszipvk/vs-placebo
+        # Planes 1 and 2 (r == 1, 2) are NOT dithered, matching vs-placebo
         np.testing.assert_array_equal(np.asarray(fon[1]), np.asarray(foff[1]))
         np.testing.assert_array_equal(np.asarray(fon[2]), np.asarray(foff[2]))
 
@@ -222,63 +221,6 @@ def test_byte_exact_cross_isa_hashes(core, xisa_expected, case_id, fmt, w, h, kw
     with src.vszip.DebandPlacebo(**kw).get_frame(2) as out:
         digest = hashlib.sha256(np.ascontiguousarray(np.asarray(out[0])).tobytes()).hexdigest()
     assert digest == xisa_expected[case_id]
-
-
-# --- optional parity against GPU vszipvk.Deband if available ----------------
-
-
-def _try_load_vszipvk(core: vs.Core):
-    if hasattr(core, "vszipvk"):
-        return core.vszipvk
-    cand = Path(r"D:\dev\gpu\vapoursynth-zipvk\zig-out\bin\vszipvk.dll")
-    if cand.is_file():
-        try:
-            core.std.LoadPlugin(str(cand))
-            return core.vszipvk
-        except vs.Error:
-            return None
-    return None
-
-
-@pytest.mark.parametrize(
-    ("fmt", "kw", "min_psnr"),
-    [
-        (vs.YUV420P8, dict(dither=True, dither_algo=0), 80.0),
-        (vs.YUV420P8, dict(dither=True, dither_algo=1), 80.0),
-        (vs.YUV420P8, dict(dither=True, dither_algo=2), 80.0),
-        (vs.YUV420P8, dict(dither=True, dither_algo=3), 80.0),
-        (vs.YUV420P8, dict(dither=False), 80.0),
-        (vs.YUV420P16, dict(iterations=1, threshold=3.0, radius=16.0, grain=4.0), 95.0),
-        (vs.YUV420P16, dict(iterations=3, threshold=4.5, radius=12.0, grain=6.0), 95.0),
-        (vs.YUV420P16, dict(iterations=0, grain=4.0), 100.0),
-        (vs.YUV420P16, dict(planes=[1]), 95.0),
-        (vs.GRAYH, dict(iterations=1, threshold=3.0, radius=16.0, grain=4.0), 95.0),
-        (vs.YUV420PS, dict(iterations=1, threshold=3.0, radius=16.0, grain=4.0), 110.0),
-        (vs.YUV420PS, dict(iterations=3, threshold=4.5, radius=12.0, grain=6.0), 100.0),
-    ],
-)
-def test_parity_against_vszipvk_if_available(core, make_clip, fmt, kw, min_psnr):
-    vk_ns = _try_load_vszipvk(core)
-    if vk_ns is None:
-        pytest.skip("vszipvk not installed")
-    src = make_clip(fmt, "odd")
-    cpu = src.vszip.DebandPlacebo(**kw)
-    gpu = vk_ns.Deband(src, **kw).std.GPUDownload()
-    vf = core.get_video_format(fmt)
-    peak = 1.0 if vf.sample_type == vs.FLOAT else float((1 << vf.bits_per_sample) - 1)
-    with cpu.get_frame(0) as fc, gpu.get_frame(0) as fg:
-        for p in range(vf.num_planes):
-            a = np.asarray(fc[p], dtype=np.float64)
-            b = np.asarray(fg[p], dtype=np.float64)
-            mse = float(np.mean((a - b) ** 2))
-            psnr = 999.0 if mse == 0.0 else 10.0 * math.log10((peak * peak) / mse)
-            # Undithered u8 uses IEEE RTE vs GPU's 12-bit half-down unormStore8 (~3-4% +-1 LSB -> ~62 dB).
-            is_undithered_u8 = vf.sample_type == vs.INTEGER and vf.bits_per_sample == 8 and (not kw.get("dither", True) or p > 0)
-            if is_undithered_u8:
-                assert float(np.max(np.abs(a - b))) <= 1.0, f"fmt={fmt} plane={p} kw={kw}: max_diff > 1"
-                assert psnr >= 60.0, f"fmt={fmt} plane={p} kw={kw}: PSNR={psnr:.2f} dB < 60 dB"
-            else:
-                assert psnr >= min_psnr, f"fmt={fmt} plane={p} kw={kw}: PSNR={psnr:.2f} dB < {min_psnr} dB"
 
 
 # --- validation & error handling --------------------------------------------

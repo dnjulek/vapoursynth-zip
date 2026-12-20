@@ -238,7 +238,7 @@ def test_mclip_float_gray_is_converted(grays):
 def test_mclip_subsampled_chroma_or_downsample(make_clip, fmt, horiz, dh):
     # A single full-res Gray mclip drives every plane; subsampled chroma planes
     # spatially OR-downsample each 2^subsampling_w x 2^subsampling_h luma block
-    # onto the chroma grid (matching vszipvk).
+    # onto the chroma grid.
     src = make_clip(fmt).std.Crop(right=640 - 192, bottom=320 - 128)
     w, h = src.width, src.height
     rng = np.random.default_rng(42)

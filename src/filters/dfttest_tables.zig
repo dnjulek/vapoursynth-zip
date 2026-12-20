@@ -183,7 +183,7 @@ fn applyNorm(n: Norm, x: f64) f64 {
     };
 }
 
-/// Shewchuk exact summation for `wscale` (matches Python `math.fsum` and `vszipvk`).
+/// Shewchuk exact summation for `wscale` (matches Python `math.fsum`).
 pub fn fsum(values: []const f64) f64 {
     var partials: [64]f64 = undefined;
     var n: usize = 0;
