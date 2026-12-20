@@ -9,6 +9,7 @@ const std = @import("std");
 const kernels = .{
     @import("filters/adaptive_grain_mask.zig"),
     @import("filters/bilateral.zig"),
+    @import("filters/bilateral_direct.zig"),
     @import("filters/bilateral_dither.zig"),
     @import("filters/bilateral_dither_subspl.zig"),
     @import("filters/bm3d_common.zig"),

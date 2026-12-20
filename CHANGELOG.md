@@ -4,11 +4,13 @@
 
 ### Added
 
+- **BilateralDirect** (`vszip.BilateralDirect` and `avszip_BilateralDirect`): CPU SIMD 2D spatial-range bilateral filter with importance-subsampled multi-ring circular disk tap schedule (exact full window for `radius <= 2`, subsampled beyond `2σ`) and optional joint `ref` guide clip. Supports 8–16-bit integer (native `peak = (1 << bits) - 1`), `f16` (VS), and `f32`.
 - **DebandPlacebo** (`vszip.DebandPlacebo` and `avszip_DebandPlacebo`): CPU SIMD port of libplacebo with multi-iteration PCG3D radial debanding, grain, and 4 dithering modes (blue noise, Bayer, ordered fixed, white noise). Supports 8–16-bit integer (native `peak = (1 << bits) - 1`), `f16` (hardware F16C RTZ), and `f32`.
 
 ### Changed
 
 - **Renamed `Deband` → `DebandF3K`** (`vszip.DebandF3K` / `avszip_DebandF3K`) to distinguish the neo_f3kdb debander from `DebandPlacebo`.
+- **Renamed `Bilateral` → `BilateralRecursive`** (`vszip.BilateralRecursive` / `avszip_BilateralRecursive`) to distinguish the PBFIC / truncated recursive bilateral filter from `BilateralDirect`.
 
 ### Fixed
 

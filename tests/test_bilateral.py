@@ -41,7 +41,7 @@ def test_golden_cases(golden, make_clip, case):
     kwargs = dict(case.args)
     if case.variant == "ref":
         kwargs["ref"] = src.std.BoxBlur(hradius=5, vradius=5)
-    golden.check("bilateral", case, src.vszip.Bilateral(**kwargs))
+    golden.check("bilateral_recursive", case, src.vszip.BilateralRecursive(**kwargs))
 
 
 GOLDENS = [
@@ -57,14 +57,14 @@ GOLDENS = [
 def test_golden(to_gray, fmt, use_ref, expected):
     src = to_gray(fmt)
     if use_ref:
-        out = src.vszip.Bilateral(ref=src.std.BoxBlur(hradius=5, vradius=5))
+        out = src.vszip.BilateralRecursive(ref=src.std.BoxBlur(hradius=5, vradius=5))
     else:
-        out = src.vszip.Bilateral(sigmaS=2, sigmaR=2)
+        out = src.vszip.BilateralRecursive(sigmaS=2, sigmaR=2)
     assert avg(out) == pytest.approx(expected, rel=1e-6)
 
 
 def test_golden_algorithm2(to_gray):
-    out = to_gray(vs.GRAY16).vszip.Bilateral(sigmaS=3, sigmaR=0.02, algorithm=2)
+    out = to_gray(vs.GRAY16).vszip.BilateralRecursive(sigmaS=3, sigmaR=0.02, algorithm=2)
     assert avg(out) == pytest.approx(0.4867884865613317, rel=1e-6)
 
 
@@ -72,10 +72,10 @@ def test_planes(to_yuv):
     # Note: unlike the wiki claim, the implementation defaults to processing
     # ALL planes (Data.planes = {true, true, true}).
     src = to_yuv(vs.YUV420P16)
-    out = src.vszip.Bilateral(sigmaS=2, sigmaR=2)
+    out = src.vszip.BilateralRecursive(sigmaS=2, sigmaR=2)
     for p in range(3):
         assert diff(out, src, plane=p) > 0.0
-    luma_only = src.vszip.Bilateral(sigmaS=2, sigmaR=2, planes=[0])
+    luma_only = src.vszip.BilateralRecursive(sigmaS=2, sigmaR=2, planes=[0])
     assert diff(luma_only, src, plane=0) > 0.0
     assert diff(luma_only, src, plane=1) == 0.0  # unprocessed planes copied
     assert diff(luma_only, src, plane=2) == 0.0
@@ -83,12 +83,12 @@ def test_planes(to_yuv):
 
 def test_sigma_zero_is_passthrough(to_gray):
     src = to_gray(vs.GRAY16)
-    assert_same_clip(src.vszip.Bilateral(sigmaS=0), src)
-    assert_same_clip(src.vszip.Bilateral(sigmaR=0), src)
+    assert_same_clip(src.vszip.BilateralRecursive(sigmaS=0), src)
+    assert_same_clip(src.vszip.BilateralRecursive(sigmaR=0), src)
 
 
 def test_f16_runs(to_gray):
-    out = to_gray(vs.GRAYH).vszip.Bilateral(sigmaS=2, sigmaR=2)
+    out = to_gray(vs.GRAYH).vszip.BilateralRecursive(sigmaS=2, sigmaR=2)
     assert out.format.id == vs.GRAYH
     assert 0.0 < avg(out.resize.Point(format=vs.GRAYS)) < 1.0
 
@@ -96,7 +96,7 @@ def test_f16_runs(to_gray):
 def test_stride_handling(to_gray):
     cropped = to_gray(vs.GRAY16).std.Crop(left=27)
     args = dict(sigmaS=2, sigmaR=2)
-    assert_same_clip(cropped.vszip.Bilateral(**args), repack(cropped).vszip.Bilateral(**args))
+    assert_same_clip(cropped.vszip.BilateralRecursive(**args), repack(cropped).vszip.BilateralRecursive(**args))
 
 
 @pytest.mark.parametrize(
@@ -111,7 +111,7 @@ def test_stride_handling(to_gray):
 )
 def test_validation_errors(to_gray, args, msg):
     with pytest.raises(vs.Error, match=msg):
-        to_gray(vs.GRAY16).vszip.Bilateral(**args)
+        to_gray(vs.GRAY16).vszip.BilateralRecursive(**args)
 
 
 def test_algorithm1_does_not_crash():
@@ -123,7 +123,7 @@ def test_algorithm1_does_not_crash():
         "from conftest import _load_vszip\n"
         "core = _load_vszip()\n"
         "src = core.std.BlankClip(None, 64, 64, vs.GRAY16, length=1)\n"
-        "src.vszip.Bilateral(sigmaS=3, sigmaR=0.1, algorithm=1).get_frame(0)\n"
+        "src.vszip.BilateralRecursive(sigmaS=3, sigmaR=0.1, algorithm=1).get_frame(0)\n"
         "print('OK')\n"
     )
     r = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=120)
@@ -140,7 +140,7 @@ def test_small_frame_errors(core, fmt, w, h):
     color = 0.5 if fmt == vs.GRAYS else 100
     src = core.std.BlankClip(None, w, h, fmt, length=1, color=color)
     with pytest.raises(vs.Error, match="plane too small for the spatial radius"):
-        src.vszip.Bilateral()
+        src.vszip.BilateralRecursive()
 
 
 def test_small_frame_subsampled_chroma_errors(core):
@@ -150,14 +150,14 @@ def test_small_frame_subsampled_chroma_errors(core):
     must still reject (the failure is on chroma, not luma)."""
     src = core.std.BlankClip(None, 64, 64, vs.YUV420P8, length=1, color=[100, 128, 128])
     with pytest.raises(vs.Error, match="plane too small for the spatial radius"):
-        src.vszip.Bilateral(sigmaS=[2, 20], algorithm=2)
+        src.vszip.BilateralRecursive(sigmaS=[2, 20], algorithm=2)
 
 
 @pytest.mark.parametrize(("w", "h"), [(5, 5), (4, 30), (8, 8)])
 def test_small_frame_algorithm1_ok(core, w, h):
     """algorithm 1 (recursive Gaussian) is size-agnostic and exempt from the
     radius check: small frames must still produce output, not error."""
-    out = core.std.BlankClip(None, w, h, vs.GRAY16, length=1, color=100).vszip.Bilateral(
+    out = core.std.BlankClip(None, w, h, vs.GRAY16, length=1, color=100).vszip.BilateralRecursive(
         sigmaS=3, sigmaR=0.1, algorithm=1
     )
     assert (out.width, out.height) == (w, h)
@@ -169,8 +169,8 @@ def test_sigma_s_upper_bound(core):
     derivation runs in i32/u32 and overflowed for larger values (panic in debug,
     UB in fast builds). The cap itself is accepted, just above it is rejected."""
     src = core.std.BlankClip(None, 64, 64, vs.GRAY16, length=1)
-    src.vszip.Bilateral(sigmaS=8192, algorithm=1).get_frame(0)
+    src.vszip.BilateralRecursive(sigmaS=8192, algorithm=1).get_frame(0)
     with pytest.raises(vs.Error, match="must be at most 8192"):
-        src.vszip.Bilateral(sigmaS=8192.5)
+        src.vszip.BilateralRecursive(sigmaS=8192.5)
     with pytest.raises(vs.Error, match="has too many elements"):
-        src.vszip.Bilateral(sigmaS=[3, 3, 3, 3])
+        src.vszip.BilateralRecursive(sigmaS=[3, 3, 3, 3])

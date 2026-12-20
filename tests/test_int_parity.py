@@ -92,7 +92,20 @@ _BILATERAL_ARGS = [
 @pytest.mark.parametrize("family", [f for _, f in _BILATERAL_FAMILIES], ids=[n for n, _ in _BILATERAL_FAMILIES])
 @pytest.mark.parametrize("args", [a for _, a in _BILATERAL_ARGS], ids=[n for n, _ in _BILATERAL_ARGS])
 def test_int_parity_bilateral(make_clip, family, args):
-    results = [(bits, make_clip(fmt).vszip.Bilateral(**args)) for bits, fmt in family]
+    results = [(bits, make_clip(fmt).vszip.BilateralRecursive(**args)) for bits, fmt in family]
+    assert_pixel_parity(results)
+
+
+_BILATERAL_DIRECT_ARGS = [
+    ("default", dict(sigma_spatial=3.0, sigma_color=0.05)),
+    ("small_rad", dict(sigma_spatial=1.5, sigma_color=0.03, radius=[2, 2, 2])),
+]
+
+
+@pytest.mark.parametrize("family", [f for _, f in _BILATERAL_FAMILIES], ids=[n for n, _ in _BILATERAL_FAMILIES])
+@pytest.mark.parametrize("args", [a for _, a in _BILATERAL_DIRECT_ARGS], ids=[n for n, _ in _BILATERAL_DIRECT_ARGS])
+def test_int_parity_bilateral_direct(make_clip, family, args):
+    results = [(bits, make_clip(fmt).vszip.BilateralDirect(**args)) for bits, fmt in family]
     assert_pixel_parity(results)
 
 

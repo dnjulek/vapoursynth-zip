@@ -27,8 +27,9 @@ Every function is registered as `avszip_<Filter>`. AviSynth+ also exposes it as 
 | --- | --- |
 | `avszip_AdaptiveBinarize(clip, clip clip2, int "c")` | 8-bit; output `_ColorRange`=0 |
 | `avszip_AdaptiveGrainMask(clip, float "luma_scaling")` | returns Gray (Y8..Y32) |
-| `avszip_Bilateral(clip, clip "ref", float[] "sigmaS", float[] "sigmaR", int[] "planes", int[] "algorithm", int[] "PBFICnum")` | |
+| `avszip_BilateralDirect(clip, float[] "sigma_spatial", float[] "sigma_color", int[] "radius", clip "ref", int[] "planes")` | 8–16-bit int or 32-bit float; optional joint `ref` clip |
 | `avszip_BilateralDither(clip, clip "ref", int[] "radius", float[] "thr", float[] "flat", float[] "wmin", float[] "subspl", int[] "planes")` | |
+| `avszip_BilateralRecursive(clip, clip "ref", float[] "sigmaS", float[] "sigmaR", int[] "planes", int[] "algorithm", int[] "PBFICnum")` | |
 | `avszip_BM3D(clip, clip "ref", float[] "sigma", int[] "block_step", int[] "bm_range", int "radius", int[] "ps_num", int[] "ps_range", bool "chroma", string[] "bm_error_s", string[] "transform_2d_s", string[] "transform_1d_s")` | 32-bit float; vszipcu's BM3D; `radius` > 0 is aggregated inside the filter, as in vszip |
 | `avszip_BoxBlur(clip, int[] "planes", int "hradius", int "hpasses", int "vradius", int "vpasses")` | |
 | `avszip_Checkmate(clip, int "thr", int "tmax", int "tthr2")` | 8-bit, temporal |

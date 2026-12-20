@@ -10,6 +10,7 @@ from contract_oracles import VSHost, pattern
 
 
 SCHEDULE_CASES = [
+    ("BilateralDirect", "YUV444P16", vs.YUV444P16, 16, {"sigma_spatial": [3.0], "sigma_color": [0.05]}),
     ("Checkmate", "YV24", vs.YUV444P8, 8, {"tthr2": 8}),
     ("CombMask", "YV24", vs.YUV444P8, 8, {"mthresh": 9}),
     ("DebandF3K", "YUV444P16", vs.YUV444P16, 16,

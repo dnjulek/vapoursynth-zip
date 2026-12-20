@@ -22,10 +22,14 @@ TINY_CASES = [
     ("NNEDI3", 1, 1, 32, {"field": 1, "dh": True, "pscrn": 0}, 0.25),
     ("WNNM", 1, 1, 32, {"block_size": 1, "group_size": 1, "radius": 0}, 0.25),
     ("WNNM", 1, 1, 32, {"block_size": 1, "group_size": 1, "radius": 1}, 0.25),
-    ("Bilateral", 1, 1, 32, {"sigmaS": [1.0], "sigmaR": [0.02], "algorithm": [1]}, 0.25),
-    ("Bilateral", 33, 2, 32, {"sigmaS": [1.0], "sigmaR": [0.02], "algorithm": [1]}, 0.25),
-    ("Bilateral", 17, 2, 8, {"sigmaS": [1.0], "sigmaR": [0.02], "algorithm": [1]}, 120),
-    ("Bilateral", 1, 3, 32, {"sigmaS": [1.0], "sigmaR": [0.02], "algorithm": [1]}, 0.25),
+    ("BilateralRecursive", 1, 1, 32, {"sigmaS": [1.0], "sigmaR": [0.02], "algorithm": [1]}, 0.25),
+    ("BilateralRecursive", 33, 2, 32, {"sigmaS": [1.0], "sigmaR": [0.02], "algorithm": [1]}, 0.25),
+    ("BilateralRecursive", 17, 2, 8, {"sigmaS": [1.0], "sigmaR": [0.02], "algorithm": [1]}, 120),
+    ("BilateralRecursive", 1, 3, 32, {"sigmaS": [1.0], "sigmaR": [0.02], "algorithm": [1]}, 0.25),
+    ("BilateralDirect", 1, 1, 8, {"sigma_spatial": [3.0], "sigma_color": [0.02]}, 120),
+    ("BilateralDirect", 1, 1, 32, {"sigma_spatial": [3.0], "sigma_color": [0.02]}, 0.25),
+    ("BilateralDirect", 17, 2, 8, {"sigma_spatial": [3.0], "sigma_color": [0.05]}, 120),
+    ("BilateralDirect", 4, 4, 32, {"sigma_spatial": [2.0], "sigma_color": [0.05]}, 0.25, "yuv420"),
     ("DebandF3K", 1, 1, 32, {"thr": [0.0], "grain": [0.0]}, 0.25),
     ("DebandPlacebo", 1, 1, 8, {"iterations": [2], "grain": [0.0], "dither": False}, 120),
     ("DebandPlacebo", 1, 1, 32, {"iterations": [2], "grain": [0.0]}, 0.25),
@@ -35,9 +39,9 @@ TINY_CASES = [
     ("DFTTest", 28, 28, 32, {"tbsize": 1}, 0.25, "yuv420"),
     # 4:2:0: the chroma planes are half as tall as the clip, so the 4x4 cases
     # run algorithm 1 on 2-row chroma (review.4 R1), processed or skipped.
-    ("Bilateral", 4, 4, 8, {"sigmaS": [1.0], "sigmaR": [0.02], "algorithm": [1]}, 120, "yuv420"),
-    ("Bilateral", 4, 4, 8, {"sigmaS": [1.0], "sigmaR": [0.02], "algorithm": [1], "planes": [0]}, 120, "yuv420"),
-    ("Bilateral", 8, 6, 32, {"sigmaS": [1.0], "sigmaR": [0.02], "algorithm": [1]}, 0.25, "yuv420"),
+    ("BilateralRecursive", 4, 4, 8, {"sigmaS": [1.0], "sigmaR": [0.02], "algorithm": [1]}, 120, "yuv420"),
+    ("BilateralRecursive", 4, 4, 8, {"sigmaS": [1.0], "sigmaR": [0.02], "algorithm": [1], "planes": [0]}, 120, "yuv420"),
+    ("BilateralRecursive", 8, 6, 32, {"sigmaS": [1.0], "sigmaR": [0.02], "algorithm": [1]}, 0.25, "yuv420"),
 ]
 
 

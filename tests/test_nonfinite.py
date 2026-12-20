@@ -47,7 +47,12 @@ TESTS_DIR = Path(__file__).resolve().parent
 # "Name@variant" key tests the same function on a second clip type.
 MANIFEST = {
     "AdaptiveGrainMask": ("c8.vszip.AdaptiveGrainMask({a})", {"luma_scaling": (False, 10.0, 1)}, {}),
-    "Bilateral": ("c16.vszip.Bilateral({a})", {"sigmaS": (True, 3.0, 3), "sigmaR": (True, 0.02, 3)}, {}),
+    "BilateralDirect": (
+        "c16.vszip.BilateralDirect({a})",
+        {"sigma_spatial": (True, 3.0, 3), "sigma_color": (True, 0.02, 3)},
+        {},
+    ),
+    "BilateralRecursive": ("c16.vszip.BilateralRecursive({a})", {"sigmaS": (True, 3.0, 3), "sigmaR": (True, 0.02, 3)}, {}),
     "BM3D": ("gs.vszip.BM3D({a})", {"sigma": (True, 3.0, 3)}, {}),
     "Butteraugli": (
         "rgb8.vszip.Butteraugli(rgb8, {a})",
@@ -390,8 +395,8 @@ def test_rejection_message_names_the_parameter(core):
     clip = core.std.BlankClip(None, 64, 64, vs.YUV444P16, length=1)
     with pytest.raises(vs.Error, match=r"LimitFilter: dark_thr value nan is not a finite number"):
         clip.vszip.LimitFilter(clip, dark_thr=[float("nan")])
-    with pytest.raises(vs.Error, match=r"Bilateral: sigmaS\[2\] value inf is not a finite number"):
-        clip.vszip.Bilateral(sigmaS=[3, 3, float("inf")])
+    with pytest.raises(vs.Error, match=r"BilateralRecursive: sigmaS\[2\] value inf is not a finite number"):
+        clip.vszip.BilateralRecursive(sigmaS=[3, 3, float("inf")])
     with pytest.raises(vs.Error, match=r"DebandF3K: max_angle value nan is not a finite number"):
         clip.vszip.DebandF3K(max_angle=float("nan"))
     with pytest.raises(vs.Error, match=r"WNNM: sigma has too many elements \(got 4, max 3\)"):

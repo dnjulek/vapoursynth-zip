@@ -10,7 +10,7 @@ const vs = vapoursynth.vapoursynth4;
 const ZAPI = vapoursynth.ZAPI;
 
 const allocator = std.heap.c_allocator;
-pub const filter_name = "Bilateral";
+pub const filter_name = "BilateralRecursive";
 pub const params = "clip:vnode;ref:vnode:opt;sigmaS:float[]:opt;sigmaR:float[]:opt;planes:int[]:opt;algorithm:int[]:opt;PBFICnum:int[]:opt";
 const max_sigma_s = filter.Data.max_sigma_s;
 
@@ -107,7 +107,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
         }
 
         if (sigma_s[i] < 0) {
-            map_out.setError("Bilateral: Invalid \"sigmaS\" assigned, must be non-negative float number");
+            map_out.setError("BilateralRecursive: Invalid \"sigmaS\" assigned, must be non-negative float number");
             zapi.freeNode(d.node1);
             return;
         }
@@ -116,7 +116,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
         // samples^2 * 4); bound sigma so none of it can overflow. 8192 means a
         // ~16k px window: far past any plane the truncated kernel accepts.
         if (sigma_s[i] > max_sigma_s) {
-            hz.setArgError(map_out, "Bilateral: Invalid \"sigmaS\" assigned, must be at most {d}", .{max_sigma_s});
+            hz.setArgError(map_out, "BilateralRecursive: Invalid \"sigmaS\" assigned, must be at most {d}", .{max_sigma_s});
             zapi.freeNode(d.node1);
             return;
         }

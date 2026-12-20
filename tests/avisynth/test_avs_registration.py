@@ -12,7 +12,7 @@ from avsrt import AvsError
 
 NAMES = [
     "Limiter", "PlaneAverage", "PlaneMinMax", "RFS", "BoxBlur", "AdaptiveBinarize", "AdaptiveGrainMask",
-    "ColorMap", "CombMask", "CombMaskMT", "LimitFilter", "Compress", "Bilateral", "BilateralDither",
+    "ColorMap", "CombMask", "CombMaskMT", "LimitFilter", "Compress", "BilateralDirect", "BilateralRecursive", "BilateralDither",
     "MosquitoNR", "Dither", "DebandF3K", "DebandPlacebo", "DFTTest", "Checkmate", "CLAHE", "XPSNR", "SSIMULACRA2", "EEDI3", "EEDI3H", "NNEDI3", "WNNM",
     "NLMeans", "BM3D", "Tonemap", "Butteraugli",
 ]

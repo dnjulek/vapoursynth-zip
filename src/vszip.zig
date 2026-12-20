@@ -20,6 +20,7 @@ const modules = .{
     @import("vapoursynth/adaptive_binarize.zig"),
     @import("vapoursynth/adaptive_grain_mask.zig"),
     @import("vapoursynth/bilateral.zig"),
+    @import("vapoursynth/bilateral_direct.zig"),
     @import("vapoursynth/bilateral_dither.zig"),
     @import("vapoursynth/bm3d.zig"),
     @import("vapoursynth/boxblur.zig"),

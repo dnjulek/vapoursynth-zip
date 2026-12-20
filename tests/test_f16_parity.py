@@ -72,8 +72,8 @@ def test_f16_parity_bilateral(make_clip, f16_fmt):
     # f16 float path -- including the auto-selected algorithm computing in f16
     # vs f32 precision.
     src16, src32 = pair(make_clip, f16_fmt)
-    out16 = src16.vszip.Bilateral(sigmaS=2, sigmaR=2)
-    out32 = src32.vszip.Bilateral(sigmaS=2, sigmaR=2)
+    out16 = src16.vszip.BilateralRecursive(sigmaS=2, sigmaR=2)
+    out32 = src32.vszip.BilateralRecursive(sigmaS=2, sigmaR=2)
     # tol ~= 1e-3 is about 2 ULP of f16 near 1.0 on the 0..1 float scale.
     assert_pixel_parity(out16, out32, tol=1e-3)
 
@@ -88,8 +88,8 @@ def test_f16_parity_bilateral_small_sigmar(make_clip, f16_fmt):
     # tight range LUT; the f16 range/weight accumulation is where divergence is
     # most likely to bite, so exercise it separately from the broad-sigma case.
     src16, src32 = pair(make_clip, f16_fmt)
-    out16 = src16.vszip.Bilateral(sigmaS=2, sigmaR=0.02)
-    out32 = src32.vszip.Bilateral(sigmaS=2, sigmaR=0.02)
+    out16 = src16.vszip.BilateralRecursive(sigmaS=2, sigmaR=0.02)
+    out32 = src32.vszip.BilateralRecursive(sigmaS=2, sigmaR=0.02)
     assert_pixel_parity(out16, out32, tol=1e-3)
 
 
@@ -107,8 +107,37 @@ def test_f16_parity_bilateral_ref(make_clip, f16_fmt):
     # the f16 ref to f32 so the ref is byte-identical across the two runs.
     ref16 = src16.vszip.BoxBlur(hradius=5, vradius=5)
     ref32 = ref16.resize.Point(format=F16_TO_F32[f16_fmt])
-    out16 = src16.vszip.Bilateral(sigmaS=2, sigmaR=0.05, ref=ref16)
-    out32 = src32.vszip.Bilateral(sigmaS=2, sigmaR=0.05, ref=ref32)
+    out16 = src16.vszip.BilateralRecursive(sigmaS=2, sigmaR=0.05, ref=ref16)
+    out32 = src32.vszip.BilateralRecursive(sigmaS=2, sigmaR=0.05, ref=ref32)
+    assert_pixel_parity(out16, out32, tol=1e-3)
+
+
+# --- BilateralDirect ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "f16_fmt",
+    [vs.GRAYH, vs.YUV420PH, vs.RGBH],
+    ids=["GRAYH", "YUV420PH", "RGBH"],
+)
+def test_f16_parity_bilateral_direct(make_clip, f16_fmt):
+    src16, src32 = pair(make_clip, f16_fmt)
+    out16 = src16.vszip.BilateralDirect(sigma_spatial=2.5, sigma_color=0.05)
+    out32 = src32.vszip.BilateralDirect(sigma_spatial=2.5, sigma_color=0.05)
+    assert_pixel_parity(out16, out32, tol=1e-3)
+
+
+@pytest.mark.parametrize(
+    "f16_fmt",
+    [vs.GRAYH, vs.YUV420PH, vs.RGBH],
+    ids=["GRAYH", "YUV420PH", "RGBH"],
+)
+def test_f16_parity_bilateral_direct_ref(make_clip, f16_fmt):
+    src16, src32 = pair(make_clip, f16_fmt)
+    ref16 = src16.vszip.BoxBlur(hradius=3, vradius=3)
+    ref32 = ref16.resize.Point(format=F16_TO_F32[f16_fmt])
+    out16 = src16.vszip.BilateralDirect(sigma_spatial=2.5, sigma_color=0.05, ref=ref16)
+    out32 = src32.vszip.BilateralDirect(sigma_spatial=2.5, sigma_color=0.05, ref=ref32)
     assert_pixel_parity(out16, out32, tol=1e-3)
 
 

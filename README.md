@@ -9,8 +9,9 @@
 # FILTERS
 - [AdaptiveBinarize](https://github.com/dnjulek/vapoursynth-zip/wiki/AdaptiveBinarize): based on [OpenCV's Adaptive Thresholding](https://docs.opencv.org/5.x/d7/d4d/tutorial_py_thresholding.html).
 - [AdaptiveGrainMask](https://github.com/dnjulek/vapoursynth-zip/wiki/AdaptiveGrainMask): Luma-adaptive grain mask, port of kageru's [adaptivegrain](https://github.com/Irrational-Encoding-Wizardry/adaptivegrain).
-- [Bilateral](https://github.com/dnjulek/vapoursynth-zip/wiki/Bilateral): A faster version of [VapourSynth-Bilateral](https://github.com/HomeOfVapourSynthEvolution/VapourSynth-Bilateral).
+- [BilateralDirect](https://github.com/dnjulek/vapoursynth-zip/wiki/BilateralDirect): Direct 2D spatial-range bilateral filter with multi-ring circular disk schedule and optional joint `ref` clip (8–16-bit int, `f16`, `f32`).
 - [BilateralDither](https://github.com/dnjulek/vapoursynth-zip/wiki/BilateralDither): Port of `Dither_bilateral16` from [AviSynth's Dither tools](http://avisynth.nl/index.php/Dither_tools#Dither_bilateral16).
+- [BilateralRecursive](https://github.com/dnjulek/vapoursynth-zip/wiki/BilateralRecursive): A faster version of [VapourSynth-Bilateral](https://github.com/HomeOfVapourSynthEvolution/VapourSynth-Bilateral).
 - [BM3D](https://github.com/dnjulek/vapoursynth-zip/wiki/BM3D): CPU port of [BM3DCUDA](https://github.com/WolframRhodium/VapourSynth-BM3DCUDA).
 - [BoxBlur](https://github.com/dnjulek/vapoursynth-zip/wiki/BoxBlur): A faster version of [std.BoxBlur](https://www.vapoursynth.com/doc/functions/video/boxblur.html).
 - [Butteraugli](https://github.com/dnjulek/vapoursynth-zip/wiki/Butteraugli): Image metric [Butteraugli](https://github.com/libjxl/libjxl/tree/main/lib/jxl/butteraugli), port of libjxl's.

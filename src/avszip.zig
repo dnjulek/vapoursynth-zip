@@ -24,6 +24,7 @@ const modules = .{
     @import("avisynth/limit_filter.zig"),
     @import("avisynth/compress.zig"),
     @import("avisynth/bilateral.zig"),
+    @import("avisynth/bilateral_direct.zig"),
     @import("avisynth/bilateral_dither.zig"),
     @import("avisynth/mosquito_nr.zig"),
     @import("avisynth/nlmeans.zig"),
