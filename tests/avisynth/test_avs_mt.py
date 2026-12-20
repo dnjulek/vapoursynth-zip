@@ -23,6 +23,8 @@ CASES = [
     ("MosquitoNR", "YV12", ""),
     ("DebandF3K", "YV12", "grain=[2.0], dynamic_grain=true"),
     ("DebandF3K", "YUV420PS", "sample_mode=7"),
+    ("DebandPlacebo", "YV12", "iterations=[2], dither=true, dither_algo=0"),
+    ("DebandPlacebo", "YUV420PS", "iterations=[2], threshold=[4.0], grain=[5.0]"),
     ("Dither", "YUV420P16", "bitdepth=8, dither_type=3"),
     ("CLAHE", "YUV420P10", ""),
     ("Compress", "YV12", "codec=1"),

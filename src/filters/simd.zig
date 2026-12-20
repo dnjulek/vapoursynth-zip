@@ -20,6 +20,9 @@ pub const use_avx = builtin.target.cpu.arch == .x86_64 and
 pub const use_avx2 = builtin.target.cpu.arch == .x86_64 and
     std.Target.x86.featureSetHas(builtin.target.cpu.features, .avx2);
 
+pub const use_f16c = builtin.target.cpu.arch == .x86_64 and
+    std.Target.x86.featureSetHas(builtin.target.cpu.features, .f16c);
+
 /// 512-bit f32/i32 regime (vunpck/vshuff32x4/vpermt2ps/vmaxps at zmm width are
 /// all AVX-512F). znver4/znver5 builds land here.
 pub const use_avx512f = builtin.target.cpu.arch == .x86_64 and
@@ -910,6 +913,67 @@ pub inline fn roundNearestEvenV(comptime n: comptime_int, v: @Vector(n, f32)) @V
     }
     const magic: V = @splat(round_magic);
     return (v + magic) - magic;
+}
+
+/// Vector floor kept in the f32 domain (`vrndscaleps $9` on AVX-512F,
+/// `vroundps $9` on AVX, `@floor` portable twin elsewhere).
+pub inline fn floorV(comptime n: comptime_int, v: @Vector(n, f32)) @Vector(n, f32) {
+    const V = @Vector(n, f32);
+    if (comptime (n == 16 and use_avx512f)) {
+        return asm ("vrndscaleps $9, %[v], %[out]"
+            : [out] "=v" (-> V),
+            : [v] "v" (v),
+        );
+    }
+    if (comptime ((n == 4 or n == 8) and use_avx)) {
+        return asm ("vroundps $9, %[v], %[out]"
+            : [out] "=x" (-> V),
+            : [v] "x" (v),
+        );
+    }
+    return @floor(v);
+}
+
+/// IEEE 754 f32 -> f16 round-toward-zero (finite overflow clamps to 0x7BFF).
+pub inline fn f32ToF16Rtz(x: f32) u16 {
+    const bits: u32 = @bitCast(x);
+    const sign: u32 = (bits >> 16) & 0x8000;
+    const abs_bits: u32 = bits & 0x7FFF_FFFF;
+    if (abs_bits >= 0x7F80_0000) {
+        return @truncate(if (abs_bits > 0x7F80_0000) sign | 0x7E00 | ((abs_bits >> 13) & 0x01FF) else sign | 0x7C00);
+    }
+    if (abs_bits >= 0x4780_0000) return @truncate(sign | 0x7BFF);
+    if (abs_bits < 0x3880_0000) {
+        if (abs_bits < 0x3300_0000) return @truncate(sign);
+        const exp: u32 = abs_bits >> 23;
+        const mant: u32 = (abs_bits & 0x007F_FFFF) | 0x0080_0000;
+        const shift: u5 = @intCast(126 - exp);
+        return @truncate(sign | (mant >> shift));
+    }
+    return @truncate(sign | (((abs_bits - 0x3800_0000) >> 13) & 0x7FFF));
+}
+
+/// Vector f32 -> f16 round-toward-zero (`vcvtps2ph $3` on F16C / AVX-512F,
+/// scalar `f32ToF16Rtz` portable twin elsewhere).
+pub inline fn f32ToF16RtzV(comptime n: comptime_int, v: @Vector(n, f32)) @Vector(n, f16) {
+    if (comptime n == 16 and use_avx512f) {
+        const bits = asm ("vcvtps2ph $3, %[in], %[out]"
+            : [out] "=v" (-> @Vector(16, u16)),
+            : [in] "v" (v),
+        );
+        return @bitCast(bits);
+    }
+    if (comptime n == 8 and use_f16c) {
+        const bits = asm ("vcvtps2ph $3, %[in], %[out]"
+            : [out] "=x" (-> @Vector(8, u16)),
+            : [in] "x" (v),
+        );
+        return @bitCast(bits);
+    }
+    const va: [n]f32 = v;
+    var out: [n]u16 = undefined;
+    inline for (0..n) |l| out[l] = f32ToF16Rtz(va[l]);
+    return @bitCast(out);
 }
 
 /// Scalar twin of cvtRoundI32 kept in the f32 domain (the error-diffusion

@@ -228,6 +228,32 @@ def test_int_parity_deband(make_clip, family_name, sample_mode, blur_first):
     assert_pixel_parity(results, lsb=4.0)
 
 
+# --- DebandPlacebo -----------------------------------------------------------
+@pytest.mark.parametrize("family_name", ["gray", "yuv420"])
+@pytest.mark.parametrize(
+    "args",
+    [
+        dict(iterations=0, grain=12.0, dither=False),
+        dict(iterations=1, threshold=1000.0, radius=8.0, grain=4.0, dither=False),
+        dict(iterations=2, threshold=6.0, radius=12.0, grain=4.0, dither=False),
+    ],
+    ids=["grain_only", "avg_all", "deband_thr"],
+)
+def test_int_parity_deband_placebo(make_clip, family_name, args):
+    family = DEBAND_FAMILIES[family_name]
+    if args["threshold"] if "threshold" in args else 1000.0 < 1000.0:
+        # Lift from the lowest depth so hard threshold boundaries receive identical inputs.
+        base_fmt = family[0][1]
+        base = make_clip(base_fmt)
+        results = [
+            (bits, (base if fmt == base_fmt else base.resize.Point(format=fmt)).vszip.DebandPlacebo(**args))
+            for bits, fmt in family
+        ]
+    else:
+        results = [(bits, make_clip(fmt).vszip.DebandPlacebo(**args)) for bits, fmt in family]
+    assert_pixel_parity(results, lsb=2.0)
+
+
 # --- CLAHE -------------------------------------------------------------------
 # CLAHE is deliberately NOT in the depth-parity sweep: it is histogram
 # equalisation with hist_size = 2^depth bins, so the equalisation *resolution*

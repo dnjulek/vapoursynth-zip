@@ -14,6 +14,8 @@ SCHEDULE_CASES = [
     ("CombMask", "YV24", vs.YUV444P8, 8, {"mthresh": 9}),
     ("DebandF3K", "YUV444P16", vs.YUV444P16, 16,
      {"grain": [2.0], "dynamic_grain": True, "seed": 17}),
+    ("DebandPlacebo", "YUV444P16", vs.YUV444P16, 16,
+     {"iterations": [2], "threshold": [4.0], "radius": [12.0], "grain": [5.0]}),
     ("DFTTest", "YV24", vs.YUV444P8, 8, {"tbsize": 3, "sigma": 6.0}),
     ("EEDI3", "YV24", vs.YUV444P8, 8, {"field": 3, "mdis": 4}),
     ("NNEDI3", "YV24", vs.YUV444P8, 8, {"field": 3, "nsize": 4, "nns": 0}),

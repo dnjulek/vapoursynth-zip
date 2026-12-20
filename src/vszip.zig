@@ -31,6 +31,7 @@ const modules = .{
     @import("vapoursynth/comb_mask_mt.zig"),
     @import("vapoursynth/comb_mask.zig"),
     @import("vapoursynth/deband.zig"),
+    @import("vapoursynth/deband_placebo.zig"),
     @import("vapoursynth/dfttest.zig"),
     @import("vapoursynth/dither.zig"),
     @import("vapoursynth/eedi3.zig").V,

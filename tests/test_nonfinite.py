@@ -73,6 +73,15 @@ MANIFEST = {
         },
         {},
     ),
+    "DebandPlacebo": (
+        "c16.vszip.DebandPlacebo({a})",
+        {
+            "threshold": (True, 3.0, 3),
+            "radius": (True, 16.0, 3),
+            "grain": (True, 4.0, 3),
+        },
+        {},
+    ),
     "DFTTest": (
         "gs.vszip.DFTTest(swin=4, twin=4, {a})",
         {

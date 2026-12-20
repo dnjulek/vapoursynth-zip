@@ -84,3 +84,31 @@ def test_deband_cropped_input(env):
     a = env.eval("src.Crop(6, 0, 80, 0).avszip_DebandF3K(grain=[1.0])")
     v = H.vszip().DebandF3K(H.core.std.Crop(pair.vs, 6, 14), grain=[1.0])
     same(a, v)
+
+
+@pytest.mark.parametrize("fmt", DB_FMTS)
+@pytest.mark.parametrize("args", [
+    {},
+    {"iterations": [2], "threshold": [4.0], "radius": [12.0], "grain": [5.0]},
+    {"iterations": [0], "grain": [0.0], "dither": False},
+    {"dither": True, "dither_algo": 0},
+    {"dither": True, "dither_algo": 1},
+    {"dither": True, "dither_algo": 2},
+    {"dither": True, "dither_algo": 3},
+    {"dither": False},
+    {"planes": [0]},
+    {"planes": []},
+])
+def test_deband_placebo(env, fmt, args):
+    pair = H.Pair(env, fmt, H.make_frames(fmt, w=96, h=64, n=3, kind="smooth"))
+    a, v = H.run_both(env, pair, "DebandPlacebo", args)
+    same(a, v)
+
+
+def test_deband_placebo_cropped_input(env):
+    fmt = "YUV444P16"
+    pair = H.Pair(env, fmt, H.make_frames(fmt, w=100, h=48, n=2, kind="smooth"))
+    env.set_clip("src", pair.avs)
+    a = env.eval("src.Crop(6, 0, 80, 0).avszip_DebandPlacebo(iterations=[2], grain=[4.0])")
+    v = H.vszip().DebandPlacebo(H.core.std.Crop(pair.vs, 6, 14), iterations=[2], grain=[4.0])
+    same(a, v)

@@ -25,6 +25,7 @@ const kernels = .{
     @import("filters/deband_angle.zig"),
     @import("filters/deband_float.zig"),
     @import("filters/deband_int.zig"),
+    @import("filters/deband_placebo.zig"),
     @import("filters/deband_setup.zig"),
     @import("filters/dfttest.zig"),
     @import("filters/dfttest_tables.zig"),
@@ -95,6 +96,7 @@ test "planeaverage matches a scalar oracle with stride padding" {
 
 const boxblur_ct = @import("filters/boxblur_comptime.zig");
 const bilateral = @import("filters/bilateral.zig");
+const deband_placebo = @import("filters/deband_placebo.zig");
 const dfttest = @import("filters/dfttest.zig");
 const eedi3 = @import("filters/eedi3.zig");
 const nnedi3 = @import("filters/nnedi3.zig");
@@ -136,6 +138,9 @@ fn Inst(comptime T: type) type {
         fn dft(tab: *const dfttest.Tables, sc: *dfttest.Scratch, s: []const dfttest.PlaneIn(T), d: [*]T) void {
             dfttest.processPlane(T, tab, sc, s, d, 16, 16, 16);
         }
+        fn debPlacebo(cfg: *const deband_placebo.Config, s: [*]const T, d: [*]T) void {
+            deband_placebo.processPlane(T, cfg, 0, s, d, 16, 16, 16, 16, 0, T == u8);
+        }
         fn minMax(s: []const T, k: *planeminmax.Data) !void {
             var sink: Sink = .{};
             try planeminmax.minMax(T, s, 1, &sink, 1, 1, k);
@@ -151,6 +156,7 @@ test "generic kernels instantiate for every plugin sample type" {
         _ = &I.interp;
         _ = &I.nnedi;
         _ = &I.dft;
+        _ = &I.debPlacebo;
         _ = &I.minMax;
         if (T == f32) _ = &I.hvBlur; // CT kernels are float-only in the plugins
         const s: []const T = &.{};
@@ -160,6 +166,7 @@ test "generic kernels instantiate for every plugin sample type" {
     }
     _ = &Inst(f16).nnedi;
     _ = &Inst(f16).dft;
+    _ = &Inst(f16).debPlacebo;
 }
 
 // ---------------------------------------------------------------------------

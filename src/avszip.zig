@@ -29,6 +29,7 @@ const modules = .{
     @import("avisynth/nlmeans.zig"),
     @import("avisynth/dither.zig"),
     @import("avisynth/deband.zig"),
+    @import("avisynth/deband_placebo.zig"),
     @import("avisynth/checkmate.zig"),
     @import("avisynth/clahe.zig"),
     @import("avisynth/xpsnr.zig"),
