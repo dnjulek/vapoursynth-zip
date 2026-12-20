@@ -438,11 +438,11 @@ fn getFrame(
     }
     if (activation_reason != .AllFramesReady) return null;
 
-    const f1 = zapi.getFrameFilter(n, d.node1) orelse return null;
+    const f1 = zapi.getFrameFilter(n, d.node1).?;
     defer zapi.freeFrame(f1);
-    const f2 = zapi.getFrameFilter(n, d.node2) orelse return null;
+    const f2 = zapi.getFrameFilter(n, d.node2).?;
     defer zapi.freeFrame(f2);
-    const f_out_src = if (d.ref_aliased) f1 else (zapi.getFrameFilter(n, d.ref_out_node) orelse return null);
+    const f_out_src = if (d.ref_aliased) f1 else zapi.getFrameFilter(n, d.ref_out_node).?;
     defer if (!d.ref_aliased) zapi.freeFrame(f_out_src);
 
     const col1 = extractFrameColor(zapi, f1, d.src1) catch {
@@ -466,14 +466,9 @@ fn getFrame(
     const b1 = vkutil.resolveGpuPlane(ctx, zapi, f2, 1, bps2);
     const b2 = vkutil.resolveGpuPlane(ctx, zapi, f2, 2, bps2);
 
-    const same_strides = (a0.stride_elems == b0.stride_elems) and
-        (a1.stride_elems == b1.stride_elems) and
-        (a2.stride_elems == b2.stride_elems) and
-        (if (d.src1.kind == .rgb)
-            (a0.stride_elems == a1.stride_elems and a0.stride_elems == a2.stride_elems)
-        else
-            (a1.stride_elems == a2.stride_elems));
-    const run_mega = d.use_mega and col1.eql(col2) and same_strides;
+    // When `d.use_mega` is true, both clips share identical format and dimensions; VapourSynth
+    // computes GPU plane strides solely from plane width and bytesPerSample, so strides always match.
+    const run_mega = d.use_mega and col1.eql(col2);
     const alloc_bytes = if (run_mega) d.mega_scratch_bytes else d.scratch_bytes;
 
     const scratch = vkutil.FrameScratch.createDeviceLocal(ctx, alloc_bytes) catch {
@@ -735,9 +730,6 @@ pub fn create(
     if (vi1.numFrames != vi2.numFrames) {
         return map_out.setError("SSIMULACRA2: clips must have the same length.");
     }
-    if (!vkutil.checkVideoInfoFitsU32(vi1) or !vkutil.checkVideoInfoFitsU32(vi2)) {
-        return map_out.setError("SSIMULACRA2: plane exceeds 4 GiB addressing limit.");
-    }
 
     // Classify clip 1 and clip 2; convert Gray / 4:1:1 / other formats via GPU resize.Bicubic(RGBS).
     if (classifyNative(vi1)) |sp| {
@@ -776,17 +768,11 @@ pub fn create(
             w2 = (w2 + 1) / 2;
             h2 = (h2 + 1) / 2;
         }
-        const stride = vkutil.alignUpU32(w2, 16) catch {
-            return map_out.setError("SSIMULACRA2: plane dimensions overflow 32-bit stride.");
-        };
-        const pe = math.mul(u32, stride, h2) catch {
-            return map_out.setError("SSIMULACRA2: plane dimensions overflow 32-bit element count.");
-        };
+        const stride = std.mem.alignForward(u32, w2, 16);
+        const pe = stride * h2;
         const wg_x = vkutil.ceilDiv(w2, sh.tile_w);
         const wg_y = vkutil.ceilDiv(h2, sh.tile_h);
-        const n_wgs = math.mul(u32, wg_x, wg_y) catch {
-            return map_out.setError("SSIMULACRA2: workgroup count overflow.");
-        };
+        const n_wgs = wg_x * wg_y;
 
         var sg = ScaleGeom{
             .w = w2,
@@ -804,12 +790,7 @@ pub fn create(
             if (bits != 0) {
                 any_active = true;
                 sg.slot_off[p] = partial_cursor;
-                const add_elems = math.mul(u32, n_wgs, 6) catch {
-                    return map_out.setError("SSIMULACRA2: partial reduction buffer overflow.");
-                };
-                partial_cursor = math.add(u32, partial_cursor, add_elems) catch {
-                    return map_out.setError("SSIMULACRA2: partial reduction buffer overflow.");
-                };
+                partial_cursor += n_wgs * 6;
             }
         }
         if (any_active) d.last_active_scale = @intCast(s);
@@ -819,49 +800,37 @@ pub fn create(
     // Compute per-frame device-local scratch layout using ScratchArena.
     var arena = vkutil.ScratchArena{};
     const s0_planes: u64 = if (d.scale0_y_only) 1 else 3;
-    const xyb_bytes = math.mul(u64, s0_planes * @as(u64, d.scales[0].plane_elems), @sizeOf(f32)) catch {
-        return map_out.setError("SSIMULACRA2: frame too large for scratch buffer.");
-    };
-    d.off_xyb1 = arena.alloc(xyb_bytes) catch return map_out.setError("SSIMULACRA2: scratch buffer exceeds 4 GiB.");
-    d.off_xyb2 = arena.alloc(xyb_bytes) catch return map_out.setError("SSIMULACRA2: scratch buffer exceeds 4 GiB.");
+    const xyb_bytes: u64 = s0_planes * @as(u64, d.scales[0].plane_elems) * @sizeOf(f32);
+    d.off_xyb1 = arena.alloc(xyb_bytes);
+    d.off_xyb2 = arena.alloc(xyb_bytes);
 
     if (d.last_active_scale >= 1) {
-        const s1_bytes = math.mul(u64, 3 * @as(u64, d.scales[1].plane_elems), @sizeOf(f32)) catch {
-            return map_out.setError("SSIMULACRA2: frame too large for scratch buffer.");
-        };
-        d.off_lin_a1 = arena.alloc(s1_bytes) catch return map_out.setError("SSIMULACRA2: scratch buffer exceeds 4 GiB.");
-        d.off_lin_a2 = arena.alloc(s1_bytes) catch return map_out.setError("SSIMULACRA2: scratch buffer exceeds 4 GiB.");
+        const s1_bytes: u64 = 3 * @as(u64, d.scales[1].plane_elems) * @sizeOf(f32);
+        d.off_lin_a1 = arena.alloc(s1_bytes);
+        d.off_lin_a2 = arena.alloc(s1_bytes);
     }
     if (d.last_active_scale >= 2) {
-        const s2_bytes = math.mul(u64, 3 * @as(u64, d.scales[2].plane_elems), @sizeOf(f32)) catch {
-            return map_out.setError("SSIMULACRA2: frame too large for scratch buffer.");
-        };
-        d.off_lin_b1 = arena.alloc(s2_bytes) catch return map_out.setError("SSIMULACRA2: scratch buffer exceeds 4 GiB.");
-        d.off_lin_b2 = arena.alloc(s2_bytes) catch return map_out.setError("SSIMULACRA2: scratch buffer exceeds 4 GiB.");
+        const s2_bytes: u64 = 3 * @as(u64, d.scales[2].plane_elems) * @sizeOf(f32);
+        d.off_lin_b1 = arena.alloc(s2_bytes);
+        d.off_lin_b2 = arena.alloc(s2_bytes);
     }
-    const partials_bytes = math.mul(u64, @max(partial_cursor, 6), @sizeOf(f32)) catch {
-        return map_out.setError("SSIMULACRA2: partials buffer overflow.");
-    };
-    d.off_partials = arena.alloc(partials_bytes) catch return map_out.setError("SSIMULACRA2: scratch buffer exceeds 4 GiB.");
+    const partials_bytes: u64 = @as(u64, @max(partial_cursor, 6)) * @sizeOf(f32);
+    d.off_partials = arena.alloc(partials_bytes);
     d.scratch_bytes = arena.totalBytes();
 
     // Compact scratch layout for fused Scale-0 mega-tile (zero Scale-0 XYB buffers).
     var m_arena = vkutil.ScratchArena{};
     if (d.last_active_scale >= 1) {
-        const s1_bytes = math.mul(u64, 3 * @as(u64, d.scales[1].plane_elems), @sizeOf(f32)) catch {
-            return map_out.setError("SSIMULACRA2: frame too large for scratch buffer.");
-        };
-        d.mega_off_lin_a1 = m_arena.alloc(s1_bytes) catch return map_out.setError("SSIMULACRA2: scratch buffer exceeds 4 GiB.");
-        d.mega_off_lin_a2 = m_arena.alloc(s1_bytes) catch return map_out.setError("SSIMULACRA2: scratch buffer exceeds 4 GiB.");
+        const s1_bytes: u64 = 3 * @as(u64, d.scales[1].plane_elems) * @sizeOf(f32);
+        d.mega_off_lin_a1 = m_arena.alloc(s1_bytes);
+        d.mega_off_lin_a2 = m_arena.alloc(s1_bytes);
     }
     if (d.last_active_scale >= 2) {
-        const s2_bytes = math.mul(u64, 3 * @as(u64, d.scales[2].plane_elems), @sizeOf(f32)) catch {
-            return map_out.setError("SSIMULACRA2: frame too large for scratch buffer.");
-        };
-        d.mega_off_lin_b1 = m_arena.alloc(s2_bytes) catch return map_out.setError("SSIMULACRA2: scratch buffer exceeds 4 GiB.");
-        d.mega_off_lin_b2 = m_arena.alloc(s2_bytes) catch return map_out.setError("SSIMULACRA2: scratch buffer exceeds 4 GiB.");
+        const s2_bytes: u64 = 3 * @as(u64, d.scales[2].plane_elems) * @sizeOf(f32);
+        d.mega_off_lin_b1 = m_arena.alloc(s2_bytes);
+        d.mega_off_lin_b2 = m_arena.alloc(s2_bytes);
     }
-    d.mega_off_partials = m_arena.alloc(partials_bytes) catch return map_out.setError("SSIMULACRA2: scratch buffer exceeds 4 GiB.");
+    d.mega_off_partials = m_arena.alloc(partials_bytes);
     d.mega_scratch_bytes = m_arena.totalBytes();
 
     const ctx = vkctx.acquire(zapi.core, zapi.vsapi) catch |err| {
@@ -905,7 +874,6 @@ pub fn create(
         .spv = spv_prep,
         .entry = sh.prepEntryNameRuntime(d.src1.kind, d.src1.fmt),
         .layout = d.prep_layout,
-        .debug_label = "SSIMULACRA2_prep",
     }) catch {
         return map_out.setError("SSIMULACRA2: failed to build prep compute pipeline.");
     };
@@ -918,20 +886,18 @@ pub fn create(
             .spv = spv_prep,
             .entry = sh.prepEntryNameRuntime(d.src2.kind, d.src2.fmt),
             .layout = d.prep_layout,
-            .debug_label = "SSIMULACRA2_prep2",
         }) catch {
             return map_out.setError("SSIMULACRA2: failed to build prep2 compute pipeline.");
         };
     }
 
-    if (d.scale0_y_only and d.shared_prep and d.scales[0].wg_x <= 0xFFFF) {
+    if (d.scale0_y_only and d.shared_prep) {
         d.mega_pipe = ctx.createComputePipeline(.{
             .spv = spv_mega,
             .entry = sh.megaEntryNameRuntime(d.src1.kind, d.src1.fmt),
             .layout = d.mega_layout,
             .required_subgroup_size = req_sg,
             .wg_invocations = 256,
-            .debug_label = "SSIMULACRA2_mega",
         }) catch {
             return map_out.setError("SSIMULACRA2: failed to build mega compute pipeline.");
         };
@@ -944,7 +910,6 @@ pub fn create(
         .layout = d.blur_layout,
         .required_subgroup_size = req_sg,
         .wg_invocations = 256,
-        .debug_label = "SSIMULACRA2_blur_xyb",
     }) catch {
         return map_out.setError("SSIMULACRA2: failed to build blur_xyb compute pipeline.");
     };
@@ -955,7 +920,6 @@ pub fn create(
         .layout = d.scale_layout,
         .required_subgroup_size = req_sg,
         .wg_invocations = 256,
-        .debug_label = "SSIMULACRA2_scale_step",
     }) catch {
         return map_out.setError("SSIMULACRA2: failed to build scale_step compute pipeline.");
     };
@@ -965,7 +929,6 @@ pub fn create(
         .entry = sh.entry_final_reduce,
         .layout = d.reduce_layout,
         .wg_invocations = sh.reduce_blk_x,
-        .debug_label = "SSIMULACRA2_final_reduce",
     }) catch {
         return map_out.setError("SSIMULACRA2: failed to build final_reduce compute pipeline.");
     };

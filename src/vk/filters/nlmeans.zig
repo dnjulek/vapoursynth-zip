@@ -213,12 +213,12 @@ fn getFrame(
             continue;
         }
         prev_idx = idx;
-        const f = zapi.getFrameFilter(idx, d.node) orelse return null;
+        const f = zapi.getFrameFilter(idx, d.node).?;
         frames_buf[fi] = f;
         unique_frames[n_uniq] = f;
         n_uniq += 1;
         if (d.ref_node) |rn| {
-            const rf = zapi.getFrameFilter(idx, rn) orelse return null;
+            const rf = zapi.getFrameFilter(idx, rn).?;
             rframes_buf[fi] = rf;
             unique_rframes[n_runiq] = rf;
             n_runiq += 1;
@@ -647,7 +647,7 @@ pub fn create(
             d.chans = 3;
             d.plane0 = 0;
         },
-        else => return map_out.setError("NLMeans: unsupported color family."),
+        .Undefined => unreachable,
     }
 
     const sw: u5 = @intCast(d.vi.format.subSamplingW);
@@ -753,32 +753,25 @@ pub fn create(
     if (d.direct_mode == 2) {
         const per_clip_entries: u64 = layers * @as(u64, d.chans);
         const total_entries: u64 = if (d.has_ref) 2 * per_clip_entries else per_clip_entries;
-        d.scratch.total_bytes = @max(vkutil.alignUpChecked(total_entries * @sizeOf(sh.SrcEntry), 256) catch 256, 256);
+        d.scratch.total_bytes = @max(std.mem.alignForward(u64, total_entries * @sizeOf(sh.SrcEntry), 256), 256);
     } else if (d.direct_mode == 0) {
-        const u1_layer64 = std.math.mul(u64, d.pstride, d.ph) catch return map_out.setError("NLMeans: frame too large.");
-        const u1_plane64 = std.math.mul(u64, u1_layer64, layers) catch return map_out.setError("NLMeans: frame too large.");
-        const u1_total_elems = std.math.mul(u64, u1_plane64, d.chans) catch return map_out.setError("NLMeans: frame too large.");
-        const u1_bytes = std.math.mul(u64, u1_total_elems, 4) catch return map_out.setError("NLMeans: frame too large.");
-        if (u1_bytes >= (@as(u64, 1) << 32)) {
-            return map_out.setError("NLMeans: temporal window buffer exceeds 4 GiB limit.");
-        }
+        const u1_layer64: u64 = @as(u64, d.pstride) * d.ph;
+        const u1_plane64: u64 = u1_layer64 * layers;
+        const u1_bytes: u64 = u1_plane64 * d.chans * 4;
         d.u1_layer = @intCast(u1_layer64);
         d.u1_plane = @intCast(u1_plane64);
 
         var arena: vkutil.ScratchArena = .{};
-        d.scratch.u1_off = arena.alloc(u1_bytes) catch return map_out.setError("NLMeans: frame too large.");
+        d.scratch.u1_off = arena.alloc(u1_bytes);
         if (d.has_ref) {
-            d.scratch.u1r_off = arena.alloc(u1_bytes) catch return map_out.setError("NLMeans: frame too large.");
+            d.scratch.u1r_off = arena.alloc(u1_bytes);
         }
         if (!d.fused) {
-            const npix: u64 = @as(u64, d.w) * @as(u64, d.h_);
+            const npix: u64 = @as(u64, d.w) * d.h_;
             const slots: u64 = if (d.d == 0) d.qb else 2 * @as(u64, d.qb);
-            const u2_bytes = std.math.mul(u64, npix, (@as(u64, d.chans) + 1) * 4) catch return map_out.setError("NLMeans: frame too large.");
-            const u4a_bytes = std.math.mul(u64, npix, slots * 4) catch return map_out.setError("NLMeans: frame too large.");
-            const u5_bytes = std.math.mul(u64, npix, 4) catch return map_out.setError("NLMeans: frame too large.");
-            d.scratch.u2_off = arena.alloc(u2_bytes) catch return map_out.setError("NLMeans: frame too large.");
-            d.scratch.u4a_off = arena.alloc(u4a_bytes) catch return map_out.setError("NLMeans: frame too large.");
-            d.scratch.u5_off = arena.alloc(u5_bytes) catch return map_out.setError("NLMeans: frame too large.");
+            d.scratch.u2_off = arena.alloc(npix * (@as(u64, d.chans) + 1) * 4);
+            d.scratch.u4a_off = arena.alloc(npix * slots * 4);
+            d.scratch.u5_off = arena.alloc(npix * 4);
         }
         d.scratch.total_bytes = arena.totalBytes();
     }
@@ -816,7 +809,6 @@ pub fn create(
             .spv = spv_split,
             .entry = padDecodeEntry(d.fmt),
             .layout = d.layout_split,
-            .debug_label = "nlm_pad_decode",
         }) catch {
             return map_out.setError("NLMeans: failed to create pad_decode pipeline.");
         };
@@ -840,7 +832,6 @@ pub fn create(
             .entry = "nlm_fused",
             .layout = d.layout_fused,
             .spec_info = &spec_info,
-            .debug_label = "nlm_fused",
         }) catch {
             return map_out.setError("NLMeans: failed to create fused pipeline.");
         };
@@ -850,7 +841,6 @@ pub fn create(
             .entry = "nlm_weight",
             .layout = d.layout_split,
             .spec_info = &spec_info,
-            .debug_label = "nlm_weight",
         }) catch {
             return map_out.setError("NLMeans: failed to create weight pipeline.");
         };
@@ -859,7 +849,6 @@ pub fn create(
             .entry = "nlm_acc",
             .layout = d.layout_split,
             .spec_info = &spec_info,
-            .debug_label = "nlm_acc",
         }) catch {
             return map_out.setError("NLMeans: failed to create acc pipeline.");
         };
@@ -868,7 +857,6 @@ pub fn create(
             .entry = "nlm_finish",
             .layout = d.layout_split,
             .spec_info = &spec_info,
-            .debug_label = "nlm_finish",
         }) catch {
             return map_out.setError("NLMeans: failed to create finish pipeline.");
         };

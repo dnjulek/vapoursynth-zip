@@ -25,8 +25,6 @@ pub const allocator = common.kernel_allocator;
 
 pub const max_iterations: u32 = 32;
 pub const max_param_float: f64 = 1.0e6;
-/// Upper bound on width and height so `f32(w - 1)` and `px_f_v += V` stay exact.
-pub const max_dim: i32 = 1 << 24;
 
 pub const V: comptime_int = if (simd.use_avx512f) 16 else if (simd.use_avx2 and simd.has_fma) 8 else 4;
 const F32V = @Vector(V, f32);

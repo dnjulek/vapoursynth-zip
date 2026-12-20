@@ -230,11 +230,11 @@ fn getFrame(
     }
     if (activation_reason != .AllFramesReady) return null;
 
-    const src = zapi.getFrameFilter(n, d.node) orelse return null;
+    const src = zapi.getFrameFilter(n, d.node).?;
     defer zapi.freeFrame(src);
 
     const ref_frame: ?*const vs.Frame = if (d.ref_node) |rn|
-        zapi.getFrameFilter(n, rn) orelse return null
+        zapi.getFrameFilter(n, rn).?
     else
         null;
     defer if (ref_frame) |rf| zapi.freeFrame(rf);
@@ -346,9 +346,6 @@ pub fn create(
     d.fmt = vkutil.validateStandardFormat(d.vi) orelse {
         return map_out.setError("BilateralDirect: input bitdepth must be 8/16 (integer), 16 (half) or 32 (float), Gray/YUV/RGB, constant format.");
     };
-    if (!vkutil.checkVideoInfoFitsU32(d.vi)) {
-        return map_out.setError("BilateralDirect: plane exceeds 4 GiB addressing limit.");
-    }
 
     if (d.ref_node) |rn| {
         const ref_vi = zapi.getVideoInfo(rn);
@@ -451,13 +448,6 @@ pub fn create(
         const ph: u32 = @intCast(if (p == 0) d.vi.height else d.vi.height >> ssh);
         const rad = radius[p];
 
-        // Spatial squared distance is i32 in the procedural global fallback; guard against overflow.
-        const dx: i64 = @min(@as(i64, rad), @as(i64, pw) - 1);
-        const dy: i64 = @min(@as(i64, rad), @as(i64, ph) - 1);
-        if (dx * dx + dy * dy > math.maxInt(i32)) {
-            return map_out.setError("BilateralDirect: radius too large for this frame size.");
-        }
-
         const rr: usize = rad;
         var kind: sh.Kind = .global;
         var cols: u32 = 1;
@@ -519,7 +509,6 @@ pub fn create(
             .entry = sh.entryNameRuntime(kind, d.fmt),
             .layout = d.layout,
             .spec_info = &spec_info,
-            .debug_label = "BilateralDirect",
         }) catch {
             return map_out.setError("BilateralDirect: failed to build Vulkan compute pipeline.");
         };

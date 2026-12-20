@@ -12,7 +12,6 @@ const avs = @import("avisynth");
 
 const core = @import("../filters/deband_placebo.zig");
 const hz = @import("helper.zig");
-const common = @import("../common.zig");
 
 pub const filter_name = "avszip_DebandPlacebo";
 pub const params = "c[iterations]i*[threshold]f*[radius]f*[grain]f*[planes]i*[dither]b[dither_algo]i";
@@ -120,17 +119,6 @@ pub fn create(ctx: *avs.Create) !avs.Value {
     defer clip.release();
     const vi = clip.videoInfo();
     const format = try hz.planarFormat(ctx, vi);
-
-    if (vi.width > core.max_dim or vi.height > core.max_dim) {
-        return ctx.fail("width and height must be <= 16777216.", .{});
-    }
-    // Assumes parent pitch fits in 32-bit element addressing (any real frame;
-    // a zero-copy Crop of a multi-GiB parent clip would exceed i32 stride*h).
-    const padded_w: u64 = @intCast(common.ceilN(@intCast(vi.width), 64));
-    const plane_elems: u64 = padded_w * @as(u64, @intCast(vi.height));
-    if (plane_elems > math.maxInt(i32)) {
-        return ctx.fail("plane dimensions exceed 32-bit addressing limit.", .{});
-    }
 
     const iterations = try parseIntArray(ctx, arg, "iterations", 1, core.max_iterations);
     const threshold = try parseFloatArray(ctx, arg, "threshold", 3.0);

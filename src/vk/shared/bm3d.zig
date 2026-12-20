@@ -5,16 +5,6 @@ const std = @import("std");
 pub const max_radius: u32 = 16;
 pub const max_tw: u32 = 2 * max_radius + 1; // 33
 pub const patch_size: u32 = 8;
-pub const max_packed_origin: u32 = std.math.maxInt(u16); // 65535
-
-/// True when a processed plane's dimensions allow every 8x8 patch origin
-/// (`0 .. dim - patch_size`) to fit in the packed `(y << 16) | x` u32 coordinate.
-pub fn fitsPackedCoords(width: i32, height: i32) bool {
-    if (width < patch_size or height < patch_size) return false;
-    const max_origin_x: u32 = @as(u32, @intCast(width)) - patch_size;
-    const max_origin_y: u32 = @as(u32, @intCast(height)) - patch_size;
-    return max_origin_x <= max_packed_origin and max_origin_y <= max_packed_origin;
-}
 
 pub const warps: u32 = 1;
 pub const wg_size: u32 = warps * 32; // 32 threads/WG = 4 groups of 8 lanes

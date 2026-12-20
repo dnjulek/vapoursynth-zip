@@ -109,7 +109,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
 
     const is_int = fmt.sampleType == .Integer;
     if (is_int) {
-        if (fmt.bitsPerSample < 8 or fmt.bitsPerSample > 16) {
+        if (fmt.bitsPerSample > 16) {
             zout.setError(filter_name ++ ": integer input must be 8..16 bit");
             zapi.freeNode(d.node);
             return;

@@ -60,14 +60,11 @@ pub const BPSType = enum {
                 },
             }
         } else {
-            switch (vi.format.bitsPerSample) {
-                16 => return .F16,
-                32 => return .F32,
-                else => return {
-                    err_msg = name ++ ": not supported Float format.";
-                    return error.format;
-                },
-            }
+            return switch (vi.format.bitsPerSample) {
+                16 => .F16,
+                32 => .F32,
+                else => unreachable,
+            };
         }
     }
 };
@@ -101,14 +98,11 @@ pub const DataType = enum {
                 },
             }
         } else {
-            switch (vi.format.bytesPerSample) {
-                2 => return .F16,
-                4 => return .F32,
-                else => {
-                    err_msg = name ++ ": not supported Float format.";
-                    return error.format;
-                },
-            }
+            return switch (vi.format.bytesPerSample) {
+                2 => .F16,
+                4 => .F32,
+                else => unreachable,
+            };
         }
     }
 

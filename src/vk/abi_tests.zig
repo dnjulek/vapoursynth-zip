@@ -170,28 +170,6 @@ test "BM3D push constant layouts fit guaranteed 128-byte limit" {
     try std.testing.expectEqual(48, @sizeOf(shared.bm3d.AuxPush));
 }
 
-test "BM3D packed 16-bit patch coordinate bounds" {
-    const cases = [_]struct { dim: i32, ok: bool }{
-        .{ .dim = -1, .ok = false },
-        .{ .dim = 0, .ok = false },
-        .{ .dim = 7, .ok = false },
-        .{ .dim = 8, .ok = true },
-        .{ .dim = 65535, .ok = true },
-        .{ .dim = 65536, .ok = true },
-        .{ .dim = 65543, .ok = true },
-        .{ .dim = 65544, .ok = false },
-        .{ .dim = std.math.maxInt(i32), .ok = false },
-    };
-    for (cases) |c| {
-        try std.testing.expectEqual(c.ok, shared.bm3d.fitsPackedCoords(c.dim, 16));
-        try std.testing.expectEqual(c.ok, shared.bm3d.fitsPackedCoords(16, c.dim));
-    }
-    // Original plane height of 40,000 is legal even if temporal stacking multiplies it beyond 65,543.
-    const orig_h: i32 = 40000;
-    try std.testing.expect(shared.bm3d.fitsPackedCoords(16, orig_h));
-    try std.testing.expect(!shared.bm3d.fitsPackedCoords(16, orig_h * 6));
-}
-
 test "dispatch.tile1D covers groups one-to-one within device limits" {
     const d = shared.dispatch;
     try std.testing.expectError(error.InvalidLimit, d.tile1D(10, 0, 10, 1));

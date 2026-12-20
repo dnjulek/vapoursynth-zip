@@ -225,7 +225,7 @@ fn getFrame(
     }
     if (activation_reason != .AllFramesReady) return null;
 
-    const src = zapi.getFrameFilter(n, d.node) orelse return null;
+    const src = zapi.getFrameFilter(n, d.node).?;
     defer zapi.freeFrame(src);
 
     const ctx = d.ctx.?;
@@ -422,9 +422,6 @@ pub fn create(
     d.fmt = vkutil.validateStandardFormat(d.vi) orelse {
         return map_out.setError("DebandPlacebo: input bitdepth must be 8/16 (integer), 16 (half) or 32 (float), Gray/YUV/RGB.");
     };
-    if (!vkutil.checkVideoInfoFitsU32(d.vi)) {
-        return map_out.setError("DebandPlacebo: plane exceeds 4 GiB addressing limit.");
-    }
 
     const iter_i = vkutil.perPlane(i32, map_in, "iterations", 1);
     const threshold = vkutil.perPlane(f32, map_in, "threshold", 3.0);
@@ -516,8 +513,8 @@ pub fn create(
             }
         }
     }
-    d.y_plus_uv = (d.n_proc == 3) and !d.same_dim and
-        (d.pw[d.rank_plane[1]] == d.pw[d.rank_plane[2]] and d.ph[d.rank_plane[1]] == d.ph[d.rank_plane[2]]);
+    // In VapourSynth, planes 1 and 2 of any 3-plane clip share identical subsampled dimensions.
+    d.y_plus_uv = (d.n_proc == 3) and !d.same_dim;
 
     const ctx = vkctx.acquire(zapi.core, zapi.vsapi) catch |err| {
         vkutil.logCore(zapi.vsapi, zapi.core, .Critical, "DebandPlacebo: Vulkan init failed: {}", .{err});
@@ -603,7 +600,6 @@ pub fn create(
                 .entry = if (use_lds) sh.entryNameLdsRuntime(.plane, d.fmt) else sh.entryNameRuntime(.plane, d.fmt),
                 .layout = d.layout,
                 .spec_info = &spec_info,
-                .debug_label = "DebandPlacebo",
             }) catch {
                 return map_out.setError("DebandPlacebo: failed to build Vulkan compute pipeline.");
             };
@@ -628,7 +624,6 @@ pub fn create(
             .entry = if (use_lds) sh.entryNameLdsRuntime(.fused, d.fmt) else sh.entryNameRuntime(.fused, d.fmt),
             .layout = d.layout,
             .spec_info = &spec_info,
-            .debug_label = "DebandPlacebo",
         }) catch {
             return map_out.setError("DebandPlacebo: failed to build fused Vulkan compute pipeline.");
         };

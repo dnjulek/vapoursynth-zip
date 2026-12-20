@@ -458,7 +458,7 @@ fn getFrame(
     }
     if (activation_reason != .AllFramesReady) return null;
 
-    const src = zapi.getFrameFilter(n, d.node) orelse return null;
+    const src = zapi.getFrameFilter(n, d.node).?;
     defer zapi.freeFrame(src);
 
     const ctx = d.ctx.?;
@@ -644,9 +644,6 @@ pub fn create(
     {
         return map_out.setError("FGrain: only constant-format GRAYS input is supported (like vs-fgrain-cuda).");
     }
-    if (!vkutil.checkVideoInfoFitsU32(d.vi)) {
-        return map_out.setError("FGrain: plane exceeds 4 GiB addressing limit.");
-    }
     d.w = d.vi.width;
     d.h = d.vi.height;
 
@@ -784,7 +781,6 @@ pub fn create(
             .spv = spv_h,
             .entry = entry_h,
             .layout = d.layout_a,
-            .debug_label = "FGrain",
         }) catch {
             return map_out.setError("FGrain: failed to build bins_h pipeline.");
         };
@@ -792,7 +788,6 @@ pub fn create(
             .spv = @embedFile("spv_fgrain_filter_v"),
             .entry = "fgrain_filter_v",
             .layout = d.layout_b,
-            .debug_label = "FGrain",
         }) catch {
             return map_out.setError("FGrain: failed to build filter_v pipeline.");
         };
@@ -858,7 +853,6 @@ pub fn create(
                 .entry = exact_entry,
                 .layout = d.layout_a,
                 .required_subgroup_size = 32,
-                .debug_label = "FGrain",
             }) catch {
                 return map_out.setError("FGrain: failed to build exact pipeline.");
             };
@@ -877,7 +871,6 @@ pub fn create(
                 .spv = @embedFile("spv_fgrain_legacy"),
                 .entry = "fgrain_legacy",
                 .layout = d.layout_a,
-                .debug_label = "FGrain",
             }) catch {
                 return map_out.setError("FGrain: failed to build legacy pipeline.");
             };

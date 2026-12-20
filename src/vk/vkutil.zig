@@ -489,7 +489,6 @@ pub const GpuPlane = struct {
 /// Resolves a GPU plane's BDA address, Vulkan buffer, and stride.
 /// Infallible on valid planes of `vnode:gpu` inputs and GPU-allocated outputs (`vscore.cpp`
 /// enforces GPU residency on `vnode:gpu` boundaries and 32/64-byte row alignment).
-/// Callers validate the 4 GiB 32-bit BDA offset limit once in `create()` via `checkVideoInfoFitsU32`.
 pub fn resolveGpuPlane(
     ctx: *const vkctx.VkCtx,
     zapi: ZAPI,
@@ -519,28 +518,6 @@ pub fn sampleFormatFromVs(fmt: vs.VideoFormat) ?io.SampleFormat {
 
 pub fn ceilDiv(a: u32, b: u32) u32 {
     return (a + b - 1) / b;
-}
-
-/// Guard for 32-bit BDA byte offsets: ensure plane fits strictly under 4 GiB.
-pub fn checkPlaneFitsU32(stride_bytes: usize, height: usize) bool {
-    const prod = std.math.mul(usize, stride_bytes, height) catch return false;
-    return prod < (@as(usize, 1) << 32);
-}
-
-/// Conservative `create()`-time check that a plane of `width x height` with `bps` bytes/sample
-/// fits strictly under 4 GiB even at maximum VapourSynth row alignment (64 bytes on AVX-512).
-pub fn checkPlaneDimsFitU32(width: i32, height: i32, bps: usize) bool {
-    if (width <= 0 or height <= 0) return false;
-    const row_bytes = std.math.mul(u64, @intCast(width), bps) catch return false;
-    const stride = alignUpChecked(row_bytes, 64) catch return false;
-    const total = std.math.mul(u64, stride, @intCast(height)) catch return false;
-    return total < (@as(u64, 1) << 32);
-}
-
-/// `create()`-time check that every plane of `vi` fits strictly under the 4 GiB BDA offset limit
-/// (luma plane 0 is always `>=` any chroma plane in both dimensions).
-pub fn checkVideoInfoFitsU32(vi: *const vs.VideoInfo) bool {
-    return checkPlaneDimsFitU32(vi.width, vi.height, @intCast(vi.format.bytesPerSample));
 }
 
 /// Allocates a GPU-resident output frame, aliasing unprocessed planes zero-copy from `src`
@@ -646,11 +623,11 @@ pub fn specInfo(comptime T: type, data: *const T) vk.SpecializationInfo {
     };
 }
 
-/// Validates a constant-format 8/16-bit int or 16/32-bit float Gray/YUV/RGB clip.
+/// Validates a constant-format 8/16-bit int or 16/32-bit float clip.
+/// VapourSynth guarantees every constant-format clip has colorFamily in {Gray, YUV, RGB}.
 pub fn validateStandardFormat(vi: *const vs.VideoInfo) ?io.SampleFormat {
     const fmt = sampleFormatFromVs(vi.format) orelse return null;
     if (!vi.isConstant()) return null;
-    if (vi.format.colorFamily != .Gray and vi.format.colorFamily != .YUV and vi.format.colorFamily != .RGB) return null;
     return fmt;
 }
 
@@ -701,25 +678,13 @@ pub fn perPlaneSigma(map_in: anytype, comptime key: [:0]const u8, default_val: f
     return out;
 }
 
-pub fn alignUpChecked(v: u64, a: u64) error{Overflow}!u64 {
-    const s = try std.math.add(u64, v, a - 1);
-    return s & ~(a - 1);
-}
-
-pub fn alignUpU32(v: u32, a: u32) error{Overflow}!u32 {
-    const s = try std.math.add(u32, v, a - 1);
-    return s & ~(a - 1);
-}
-
-/// 256-byte-aligned sub-allocator for per-frame `FrameScratch` layouts, enforcing the `< 4 GiB`
-/// 32-bit BDA offset limit on each region.
+/// 256-byte-aligned sub-allocator for per-frame `FrameScratch` layouts.
 pub const ScratchArena = struct {
     cursor: u64 = 0,
 
-    pub fn alloc(self: *ScratchArena, bytes: u64) error{ TooLarge, Overflow }!u64 {
-        if (bytes >= (@as(u64, 1) << 32)) return error.TooLarge;
-        const off = try alignUpChecked(self.cursor, 256);
-        self.cursor = try std.math.add(u64, off, @max(bytes, 16));
+    pub fn alloc(self: *ScratchArena, bytes: u64) u64 {
+        const off = std.mem.alignForward(u64, self.cursor, 256);
+        self.cursor = off + @max(bytes, 16);
         return off;
     }
 

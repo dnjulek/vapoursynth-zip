@@ -161,16 +161,8 @@ pub fn createCpu(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core_ptr: ?*
     const vf = d.vi.format;
     const depth_ok = (vf.sampleType == .Integer and vf.bitsPerSample >= 8 and vf.bitsPerSample <= 16) or
         (vf.sampleType == .Float and (vf.bitsPerSample == 16 or vf.bitsPerSample == 32));
-    const fam_ok = vf.colorFamily == .Gray or vf.colorFamily == .YUV or vf.colorFamily == .RGB;
-    if (!depth_ok or !fam_ok or !d.vi.isConstant()) {
+    if (!depth_ok or !d.vi.isConstant()) {
         map_out.setError(filter_name ++ ": only constant format 8-16 bit integer and 16/32 bit float Gray/YUV/RGB input is supported.");
-        return;
-    }
-
-    const padded_w: u64 = @intCast(hz.ceilN(@intCast(d.vi.width), 64));
-    const plane_elems: u64 = padded_w * @as(u64, @intCast(d.vi.height));
-    if (plane_elems > math.maxInt(i32)) {
-        map_out.setError(filter_name ++ ": plane dimensions exceed 32-bit addressing limit.");
         return;
     }
 
@@ -242,5 +234,4 @@ pub fn createCpu(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core_ptr: ?*
         else => &Filter(u16).getFrame,
     };
     zapi.createVideoFilter(out, filter_name, &data.vi, get_frame, free, .Parallel, &deps, data);
-    if (map_out.getError() != null) free(data, core_ptr, vsapi);
 }

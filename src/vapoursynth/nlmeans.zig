@@ -211,7 +211,7 @@ pub fn createCpu(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.C
             ref = .rgb;
             break :blk null;
         },
-        else => filter_name ++ ": unsupported color family.",
+        .Undefined => unreachable,
     };
     if (ch_err) |msg| {
         map_out.setError(msg);

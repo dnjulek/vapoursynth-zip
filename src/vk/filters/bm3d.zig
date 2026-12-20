@@ -20,7 +20,6 @@ const ZAPI = vapoursynth.ZAPI;
 
 const vkctx = @import("../vkctx.zig");
 const vkutil = @import("../vkutil.zig");
-const dispatch = @import("shared").dispatch;
 const sh = @import("shared").bm3d;
 
 const allocator = std.heap.c_allocator;
@@ -248,7 +247,6 @@ const Data = struct {
     pipes_bm3d: [3]vk.Pipeline = .{ .null, .null, .null },
     n_pipes: usize = 0,
     pipe_agg: vk.Pipeline = .null,
-    pipe_i2f: vk.Pipeline = .null,
     pipe_vagg: vk.Pipeline = .null,
     acc_cache: AccCache = .{},
 
@@ -257,7 +255,6 @@ const Data = struct {
     final: bool = false,
     self_ref: bool = false,
     zero_init: bool = true,
-    raw_i32: bool = false,
     process: [3]bool = .{ false, false, false },
     all_processed: bool = false,
 
@@ -276,7 +273,6 @@ const Data = struct {
                 self.acc_cache.deinit(ctx.vkapi);
                 for (0..self.n_pipes) |i| ctx.destroyPipeline(self.pipes_bm3d[i]);
                 ctx.destroyPipeline(self.pipe_agg);
-                ctx.destroyPipeline(self.pipe_i2f);
                 ctx.destroyPipeline(self.pipe_vagg);
                 ctx.destroyPipelineLayout(self.layout_bm3d);
                 ctx.destroyPipelineLayout(self.layout_aux);
@@ -402,7 +398,7 @@ fn getFrame(
             continue;
         }
         prev_idx = idx;
-        const src_f = zapi.getFrameFilter(idx, d.node) orelse return null;
+        const src_f = zapi.getFrameFilter(idx, d.node).?;
         unique_f[n_uniq] = src_f;
         n_uniq += 1;
         if (d.final) {
@@ -410,7 +406,7 @@ fn getFrame(
             if (d.self_ref) {
                 frames[0][t] = src_f;
             } else {
-                const ref_f = zapi.getFrameFilter(idx, d.ref_node) orelse return null;
+                const ref_f = zapi.getFrameFilter(idx, d.ref_node).?;
                 frames[0][t] = ref_f;
                 unique_f[n_uniq] = ref_f;
                 n_uniq += 1;
@@ -442,7 +438,6 @@ fn getFrame(
     var out_buf: [3]vk.Buffer = .{ .null, .null, .null };
     var out_stride: [3]u32 = .{ 0, 0, 0 };
     var out_fill_bytes: [3]u64 = .{ 0, 0, 0 };
-    var i2f_grid: [3]dispatch.Grid2D = .{ .{ .x = 0, .y = 1 }, .{ .x = 0, .y = 1 }, .{ .x = 0, .y = 1 } };
     for (0..num_planes) |p| {
         if (!d.process[p] and (d.radius == 0 or !d.zero_init)) continue;
         const pi: c_int = @intCast(p);
@@ -452,18 +447,6 @@ fn getFrame(
         out_buf[p] = op.buffer;
         out_stride[p] = op.stride_elems;
         out_fill_bytes[p] = @as(u64, op.stride_bytes) * @as(u64, ph);
-        if (d.radius > 0 and !d.raw_i32 and d.process[p]) {
-            const count: u64 = out_fill_bytes[p] / 4;
-            i2f_grid[p] = dispatch.tile1D(
-                dispatch.ceilDivU64(count, 256),
-                ctx.caps.max_compute_work_group_count[0],
-                ctx.caps.max_compute_work_group_count[1],
-                256,
-            ) catch {
-                zapi.setFilterError("BM3D: conversion dispatch exceeds Vulkan compute workgroup limits.");
-                return null;
-            };
-        }
     }
 
     // Build SrcEntry table for all entries on the stack (max 2 * 3 * 33 = 198 entries = 3,168 bytes).
@@ -542,7 +525,8 @@ fn getFrame(
         dispatchBm3dEntry(d, ctx, rec.cmd, e, scratch.address, res_addrs, res_strides);
     }
 
-    // 3. Finalize: `aggregate` (radius == 0) or in-place `res_i2f` (radius > 0).
+    // 3. Finalize: `aggregate` (radius == 0); radius > 0 outputs raw i32 stacked accumulators
+    //    consumed directly by the internal `vaggregate_i32` pass.
     if (d.radius == 0) {
         vkutil.cmdComputeBarrier(ctx, rec.cmd);
         dev.cmdBindPipeline(rec.cmd, .compute, d.pipe_agg);
@@ -564,28 +548,6 @@ fn getFrame(
                 vkutil.pushConstants(ctx, rec.cmd, d.layout_aux, push);
                 dev.cmdDispatch(rec.cmd, vkutil.ceilDiv(e.w, 128), vkutil.ceilDiv(e.h, 8), 1);
             }
-        }
-    } else if (!d.raw_i32) {
-        vkutil.cmdComputeRWBarrier(ctx, rec.cmd);
-        dev.cmdBindPipeline(rec.cmd, .compute, d.pipe_i2f);
-        for (0..num_planes) |p| {
-            if (!d.process[p]) continue;
-            const count: u32 = @intCast(out_fill_bytes[p] / 4);
-            const push = sh.AuxPush{
-                .dst_addr = out_addr[p],
-                .src_addr = 0,
-                .width = 0,
-                .height = 0,
-                .dst_stride = 0,
-                .src_stride = 0,
-                .count_or_tw = count,
-                .fp_inv_scale = d.fp_inv_scale,
-            };
-            vkutil.pushConstants(ctx, rec.cmd, d.layout_aux, push);
-            if (@import("builtin").mode == .debug and i2f_grid[p].y > 1) {
-                std.log.warn("BM3D multi-row res_i2f dispatch: plane={d} grid={d}x{d}", .{ p, i2f_grid[p].x, i2f_grid[p].y });
-            }
-            dev.cmdDispatch(rec.cmd, i2f_grid[p].x, i2f_grid[p].y, 1);
         }
     }
 
@@ -692,7 +654,7 @@ fn fusedGetFrame(
 
     // Fetch center frame `n` for zero-copy plane aliasing & frame properties.
     const center_wi: usize = @intCast(ni - lo);
-    const src_f = zapi.getFrameFilter(n, d.node) orelse return null;
+    const src_f = zapi.getFrameFilter(n, d.node).?;
     src_win[center_wi] = src_f;
 
     // Fetch only input frames actually read by missing `bm3d(k)` slots.
@@ -707,14 +669,14 @@ fn fusedGetFrame(
                 if (!read_src_mask[wi]) {
                     read_src_mask[wi] = true;
                     const sf = src_win[wi] orelse blk: {
-                        const got = zapi.getFrameFilter(@intCast(idx), d.node) orelse return null;
+                        const got = zapi.getFrameFilter(@intCast(idx), d.node).?;
                         src_win[wi] = got;
                         break :blk got;
                     };
                     read_f[n_read_f] = sf;
                     n_read_f += 1;
                     if (d.final and !d.self_ref) {
-                        const rf = zapi.getFrameFilter(@intCast(idx), d.ref_node) orelse return null;
+                        const rf = zapi.getFrameFilter(@intCast(idx), d.ref_node).?;
                         ref_win[wi] = rf;
                         read_f[n_read_f] = rf;
                         n_read_f += 1;
@@ -997,10 +959,8 @@ fn createBm3dImpl(
     out: ?*vs.Map,
     core: ?*vs.Core,
     vsapi: ?*const vs.API,
-    raw_i32: bool,
-    try_fused: bool,
 ) bool {
-    var d: Data = .{ .raw_i32 = raw_i32 };
+    var d: Data = .{};
     var keep = false;
     defer if (!keep) d.deinit(vsapi.?);
 
@@ -1012,7 +972,7 @@ fn createBm3dImpl(
 
     d.vi = vi_ptr.*;
     const fmt = d.vi.format;
-    if (d.vi.width <= 0 or d.vi.height <= 0 or fmt.sampleType != .Float or fmt.bitsPerSample != 32) {
+    if (!d.vi.isConstant() or fmt.sampleType != .Float or fmt.bitsPerSample != 32) {
         return failCreate(map_out, "BM3D: only constant format 32 bit float input supported.");
     }
 
@@ -1124,8 +1084,6 @@ fn createBm3dImpl(
 
     if (chroma) {
         if (d.vi.width < 8 or d.vi.height < 8) return failCreate(map_out, "BM3D: every processed plane must be at least 8x8.");
-        if (!sh.fitsPackedCoords(d.vi.width, d.vi.height))
-            return failCreate(map_out, "BM3D: processed plane exceeds 16-bit patch coordinate limit (max 65543).");
         d.entries[0] = makeEntry(
             d.vi.width,
             d.vi.height,
@@ -1151,8 +1109,6 @@ fn createBm3dImpl(
             const pw: i32 = if (p == 0) d.vi.width else d.vi.width >> sub_w;
             const ph: i32 = if (p == 0) d.vi.height else d.vi.height >> sub_h;
             if (pw < 8 or ph < 8) return failCreate(map_out, "BM3D: every processed plane must be at least 8x8.");
-            if (!sh.fitsPackedCoords(pw, ph))
-                return failCreate(map_out, "BM3D: processed plane exceeds 16-bit patch coordinate limit (max 65543).");
             d.entries[d.n_entries] = makeEntry(
                 pw,
                 ph,
@@ -1177,14 +1133,7 @@ fn createBm3dImpl(
 
     d.vi_out = d.vi;
     if (d.radius > 0) {
-        const mult: i64 = 2 * @as(i64, d.tw);
-        if (@as(i64, d.vi.height) * mult > math.maxInt(i32)) {
-            return failCreate(map_out, "BM3D: clip too tall for the stacked output.");
-        }
-        d.vi_out.height = @intCast(@as(i64, d.vi.height) * mult);
-    }
-    if (!vkutil.checkVideoInfoFitsU32(&d.vi_out)) {
-        return failCreate(map_out, "BM3D: plane exceeds 4 GiB addressing limit.");
+        d.vi_out.height *= @intCast(2 * d.tw);
     }
 
     // Align scratch buffer: [SrcEntry tables (256B aligned)] + [radius==0 i32 accumulators].
@@ -1222,46 +1171,31 @@ fn createBm3dImpl(
         return failCreate(map_out, "BM3D: Vulkan device does not support 32-lane compute subgroups.");
     }
 
-    // Decide whether BM3Dv2(radius > 0) can use an internal fixed-size accumulator pool (avoids
-    // VapourSynth frame-cache churn & WDDM per-frame allocations on large stacked frames).
+    // Decide whether temporal BM3D (`radius > 0`) can use an internal fixed-size accumulator pool
+    // (avoids VapourSynth frame-cache churn & per-frame allocations on large stacked frames).
     var use_fused = false;
-    if (try_fused and d.radius > 0) {
+    if (d.radius > 0) {
         var plane_off: [3]u64 = .{ 0, 0, 0 };
         var plane_stride: [3]u32 = .{ 0, 0, 0 };
         var slot_bytes: u64 = 0;
-        var fits_u32 = true;
         for (0..num_planes) |p| {
             if (!d.process[p]) continue;
             const pw: u32 = @intCast(if (p == 0) d.vi.width else d.vi.width >> sub_w);
             const ph: u32 = @intCast(if (p == 0) d.vi.height else d.vi.height >> sub_h);
             const st: u32 = std.mem.alignForward(u32, pw, 16);
-            const stacked_h: usize = @as(usize, ph) * 2 * @as(usize, d.tw);
-            if (!vkutil.checkPlaneFitsU32(@as(usize, st) * 4, stacked_h)) {
-                fits_u32 = false;
-                break;
-            }
+            const stacked_h: u64 = @as(u64, ph) * 2 * @as(u64, d.tw);
             slot_bytes = std.mem.alignForward(u64, slot_bytes, 256);
             plane_off[p] = slot_bytes;
             plane_stride[p] = st;
-            slot_bytes += @as(u64, st) * @as(u64, @intCast(stacked_h)) * 4;
+            slot_bytes += @as(u64, st) * stacked_h * 4;
         }
-        if (fits_u32 and slot_bytes > 0) {
+        if (slot_bytes > 0) {
+            // Once the Vulkan device exists, VapourSynth guarantees `limit >= minGPULimit` (256 MiB).
             var cinfo: vsvk.CoreInfo = .{};
             var errbuf: [256]u8 = @splat(0);
-            const budget: u64 = if (ctx.vkapi.getVulkanCoreInfo.?(core, &cinfo, &errbuf, errbuf.len) == 0) blk: {
-                if (cinfo.limit > 0) break :blk @intCast(cinfo.limit);
-                if (cinfo.budget > 0) break :blk @intCast(cinfo.budget);
-                if (cinfo.deviceMemory > 0) break :blk @intCast(cinfo.deviceMemory);
-                break :blk 0;
-            } else 0;
-            // Each slot holds `bm3d(k)` stacked over all `tw` targets (`tw * 2` i32 planes per processed
-            // plane: 50 MB at r1, 83 MB at r2 for 1080p GRAYS), so the pool dominates VRAM. `tw + 2` (one request's
-            // `tw` keys plus two; requests beyond that wait in `acquire` instead of evicting) was
-            // speed-neutral to slightly faster than the former `min(tw + 8, 16)` on RTX 3070 Ti / 4080 / 5060 /
-            // 5090 (0.99-1.05x, GPU-resident chains), while cutting per-instance VRAM by ~40% (r2: 1.5 -> 0.9 GB)
-            // and removing the VRAM cliff that 2-4 chained temporal instances hit on 8 GB cards.
+            _ = ctx.vkapi.getVulkanCoreInfo.?(core, &cinfo, &errbuf, errbuf.len);
+            const cap_bytes: u64 = @as(u64, @intCast(cinfo.limit)) / 4;
             const num_slots: usize = @as(usize, d.tw) + 2;
-            const cap_bytes: u64 = if (budget > 0) budget / 4 else 1024 * 1024 * 1024;
             const max_by_vram: usize = @intCast(@min(cap_bytes / slot_bytes, 64));
             if (max_by_vram >= num_slots) {
                 d.acc_cache = AccCache.init(num_slots, slot_bytes, plane_off, plane_stride) catch return failCreate(map_out, "BM3Dv2: out of memory.");
@@ -1308,7 +1242,6 @@ fn createBm3dImpl(
             .layout = d.layout_bm3d,
             .spec_info = &spec_info,
             .required_subgroup_size = 32,
-            .debug_label = "bm3d",
         }) catch return failCreate(map_out, "BM3D: failed to create bm3d compute pipeline.");
         pipe_specs[d.n_pipes] = spec_data;
         e.pipe_idx = d.n_pipes;
@@ -1320,22 +1253,13 @@ fn createBm3dImpl(
             .spv = spv_aux,
             .entry = "aggregate",
             .layout = d.layout_aux,
-            .debug_label = "bm3d_aggregate",
         }) catch return failCreate(map_out, "BM3D: failed to create aggregate compute pipeline.");
     } else if (use_fused) {
         d.pipe_vagg = ctx.createComputePipeline(.{
             .spv = spv_aux,
             .entry = "vaggregate_i32_vec4",
             .layout = d.layout_aux,
-            .debug_label = "bm3d_vaggregate_i32_vec4",
         }) catch return failCreate(map_out, "BM3Dv2: failed to create vaggregate compute pipeline.");
-    } else if (!d.raw_i32) {
-        d.pipe_i2f = ctx.createComputePipeline(.{
-            .spv = spv_aux,
-            .entry = "res_i2f",
-            .layout = d.layout_aux,
-            .debug_label = "bm3d_res_i2f",
-        }) catch return failCreate(map_out, "BM3D: failed to create res_i2f compute pipeline.");
     }
 
     const data = allocator.create(Data) catch return failCreate(map_out, "BM3D: out of memory.");
@@ -1417,7 +1341,7 @@ fn aggGetFrame(
     }
     if (activation_reason != .AllFramesReady) return null;
 
-    const src_f = zapi.getFrameFilter(n, d.src_node) orelse return null;
+    const src_f = zapi.getFrameFilter(n, d.src_node).?;
     defer zapi.freeFrame(src_f);
 
     const tw: usize = d.tw;
@@ -1434,7 +1358,7 @@ fn aggGetFrame(
             continue;
         }
         prev_idx = idx;
-        const sf = zapi.getFrameFilter(idx, d.node) orelse return null;
+        const sf = zapi.getFrameFilter(idx, d.node).?;
         stack[i] = sf;
         unique_s[n_uniq] = sf;
         n_uniq += 1;
@@ -1540,49 +1464,31 @@ fn aggFree(instance_data: ?*anyopaque, _: ?*vs.Core, vsapi: ?*const vs.API) call
     allocator.destroy(d);
 }
 
-fn createVAggregateImpl(in: ?*const vs.Map, out: ?*vs.Map, core: ?*vs.Core, vsapi: ?*const vs.API, raw_i32: bool) void {
-    var d: AggData = .{};
+fn createVAggregateFallback(
+    bm3d_node: *vs.Node,
+    src_node: *vs.Node,
+    src_vi: *const vs.VideoInfo,
+    radius: u32,
+    proc: [3]bool,
+    out: ?*vs.Map,
+    core: ?*vs.Core,
+    vsapi: ?*const vs.API,
+) void {
+    const zapi = ZAPI.init(vsapi, core, null);
+    const map_out = zapi.initZMap(out);
+
+    var d: AggData = .{
+        .node = bm3d_node,
+        .src_node = zapi.addNodeRef(src_node),
+        .src_vi = src_vi.*,
+        .radius = radius,
+        .tw = 2 * radius + 1,
+        .process = proc,
+        .all_processed = true,
+    };
     var keep = false;
     defer if (!keep) d.deinit(vsapi.?);
 
-    const zapi = ZAPI.init(vsapi, core, null);
-    const map_in = zapi.initZMap(in);
-    const map_out = zapi.initZMap(out);
-
-    d.node, const vi_ptr = map_in.getNodeVi("clip").?;
-    d.src_node, const src_vi_ptr = map_in.getNodeVi("src").?;
-
-    const vi = vi_ptr.*;
-    d.src_vi = src_vi_ptr.*;
-
-    if (d.src_vi.height <= 0 or d.src_vi.format.sampleType != .Float or d.src_vi.format.bitsPerSample != 32) {
-        return map_out.setError("VAggregate: \"src\" must be 32 bit float.");
-    }
-    if (!vi.format.isSame(&d.src_vi.format) or vi.numFrames != d.src_vi.numFrames) {
-        return map_out.setError("VAggregate: \"clip\" must have the same format and frame count as \"src\".");
-    }
-    const ratio = @divTrunc(vi.height, d.src_vi.height);
-    if (ratio < 6 or @rem(ratio - 2, 4) != 0 or @rem(vi.height, d.src_vi.height) != 0 or
-        vi.width != d.src_vi.width)
-    {
-        return map_out.setError("VAggregate: \"clip\" is not a BM3D stacked clip of \"src\" (radius >= 1).");
-    }
-    const radius = @divTrunc(ratio - 2, 4);
-    if (radius > MAX_RADIUS) return map_out.setError("VAggregate: radius too large.");
-    if (!vkutil.checkVideoInfoFitsU32(&vi)) {
-        return map_out.setError("VAggregate: plane exceeds 4 GiB addressing limit.");
-    }
-    d.radius = @intCast(radius);
-    d.tw = @intCast(2 * radius + 1);
-
-    var i: usize = 0;
-    while (map_in.getAt(i32, "planes", i)) |pl| : (i += 1) {
-        if (pl < 0 or pl > 2) return map_out.setError("VAggregate: \"planes\" must be 0..2.");
-        if (pl >= d.src_vi.format.numPlanes) return map_out.setError("VAggregate: plane index out of range.");
-        d.process[@intCast(pl)] = true;
-    }
-
-    d.all_processed = true;
     for (0..@intCast(d.src_vi.format.numPlanes)) |p| {
         if (!d.process[p]) d.all_processed = false;
     }
@@ -1594,9 +1500,8 @@ fn createVAggregateImpl(in: ?*const vs.Map, out: ?*vs.Map, core: ?*vs.Core, vsap
     d.layout_aux = ctx.createPushOnlyLayout(@sizeOf(sh.AuxPush)) catch return map_out.setError("VAggregate: failed to create pipeline layout.");
     d.pipe_vagg = ctx.createComputePipeline(.{
         .spv = spv_aux,
-        .entry = if (raw_i32) "vaggregate_i32" else "vaggregate",
+        .entry = "vaggregate_i32",
         .layout = d.layout_aux,
-        .debug_label = if (raw_i32) "bm3d_vaggregate_i32" else "bm3d_vaggregate",
     }) catch return map_out.setError("VAggregate: failed to create vaggregate compute pipeline.");
 
     const data = allocator.create(AggData) catch return map_out.setError("VAggregate: out of memory.");
@@ -1639,28 +1544,17 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
     const radius = map_in.get(i32, "radius") orelse 0;
     const bm3d_ret_raw = vsapi.?.createMap.?();
     defer vsapi.?.freeMap.?(bm3d_ret_raw);
-    const used_fused = createBm3dImpl(in, bm3d_ret_raw, core, vsapi, radius > 0, radius > 0);
+    const used_fused = createBm3dImpl(in, bm3d_ret_raw, core, vsapi);
     const bm3d_ret = zapi.initZMap(bm3d_ret_raw);
     if (bm3d_ret.getError()) |msg| {
         return map_out.setError(msg);
     }
 
+    const bm3d_node = bm3d_ret.getNode("clip").?;
     if (radius == 0 or used_fused) {
-        const node = bm3d_ret.getNode("clip");
-        defer zapi.freeNode(node);
-        _ = map_out.setNode("clip", node, .Replace);
+        _ = map_out.consumeNode("clip", bm3d_node, .Replace);
         return;
     }
 
-    const agg_args_raw = vsapi.?.createMap.?();
-    defer vsapi.?.freeMap.?(agg_args_raw);
-    const agg_args = zapi.initZMap(agg_args_raw);
-    const bm3d_node = bm3d_ret.getNode("clip");
-    _ = agg_args.consumeNode("clip", bm3d_node, .Replace);
-    _ = agg_args.setNode("src", src, .Replace);
-    for (0..@intCast(src_vi.format.numPlanes)) |i| {
-        if (proc[i]) agg_args.setInt("planes", @intCast(i), .Append);
-    }
-
-    createVAggregateImpl(agg_args_raw, out, core, vsapi, true);
+    createVAggregateFallback(bm3d_node, src, src_vi, @intCast(radius), proc, out, core, vsapi);
 }

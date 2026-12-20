@@ -214,11 +214,11 @@ fn vcheckFixupEntry(fmt: io.SampleFormat) [:0]const u8 {
     };
 }
 
-fn pbacktBytes(w: u32, n_interp_max: u32, tpitch: u32, hp: bool) error{Overflow}!u64 {
+fn pbacktBytes(w: u32, n_interp_max: u32, tpitch: u32, hp: bool) u64 {
     // Full-pel packs 4 backtrack steps/byte (2 bits/step); half-pel packs 2 steps/byte (4 bits/step).
     const pb_rows: u64 = if (hp) @max(@as(u64, w) >> 1, 1) else @max((@as(u64, w) + 2) >> 2, 1);
-    const pb_pitch = try vkutil.alignUpChecked(try std.math.mul(u64, pb_rows, tpitch), 16);
-    return std.math.mul(u64, n_interp_max, pb_pitch);
+    const pb_pitch = std.mem.alignForward(u64, pb_rows * tpitch, 16);
+    return @as(u64, n_interp_max) * pb_pitch;
 }
 
 const DstTargets = struct {
@@ -642,12 +642,12 @@ fn getFrame(
     const zapi = ZAPI.init(vsapi, core, frame_ctx);
     const src_n: c_int = if (d.field > 1) @divTrunc(n, 2) else n;
 
-    // `sclip` is requested at `n` and `mclip` at `src_n`; only alias the fetched frame when both
-    // indices match (already enforced for `field > 1` by length mismatch, guarded explicitly here).
-    const same_mclip_sclip = d.vcheck > 0 and d.sclip != null and d.mclip == d.sclip and n == src_n;
+    // `sclip` is only populated when `vcheck > 0`. It is requested at `n` and `mclip` at `src_n`;
+    // only alias the fetched frame when both indices match.
+    const same_mclip_sclip = d.sclip != null and d.mclip == d.sclip and n == src_n;
     if (activation_reason == .Initial) {
         zapi.requestFrameFilter(src_n, d.node);
-        if (d.vcheck > 0 and d.sclip != null and d.sclip != d.node) {
+        if (d.sclip != null and !d.self_sclip) {
             zapi.requestFrameFilter(n, d.sclip);
         }
         if (d.mclip != null and !d.self_mclip and !same_mclip_sclip) {
@@ -657,20 +657,20 @@ fn getFrame(
     }
     if (activation_reason != .AllFramesReady) return null;
 
-    const src = zapi.getFrameFilter(src_n, d.node) orelse return null;
+    const src = zapi.getFrameFilter(src_n, d.node).?;
     defer zapi.freeFrame(src);
 
     const self_sclip = d.self_sclip;
-    const scp_frame: ?*const vs.Frame = if (d.vcheck > 0 and d.sclip != null) blk: {
+    const scp_frame: ?*const vs.Frame = if (d.sclip != null) blk: {
         if (self_sclip) break :blk src;
-        break :blk zapi.getFrameFilter(n, d.sclip) orelse return null;
+        break :blk zapi.getFrameFilter(n, d.sclip).?;
     } else null;
     defer if (scp_frame != null and !self_sclip) zapi.freeFrame(scp_frame.?);
 
     const mcp_frame: ?*const vs.Frame = if (d.mclip != null) blk: {
         if (d.self_mclip) break :blk src;
         if (same_mclip_sclip) break :blk scp_frame.?;
-        break :blk zapi.getFrameFilter(src_n, d.mclip) orelse return null;
+        break :blk zapi.getFrameFilter(src_n, d.mclip).?;
     } else null;
     defer if (mcp_frame != null and !d.self_mclip and !same_mclip_sclip) zapi.freeFrame(mcp_frame.?);
 
@@ -910,9 +910,6 @@ fn createImpl(
         if (mvi.numFrames != vi_in.numFrames) {
             return map_out.setError("EEDI3: mclip's number of frames doesn't match.");
         }
-        if (!vkutil.checkVideoInfoFitsU32(mvi)) {
-            return map_out.setError("EEDI3: mclip exceeds 4 GiB addressing limit.");
-        }
         d.mclip_fmt = mfmt;
         d.mclip_bytes = mfmt.bytesPerSample();
         d.self_mclip = mc == d.node;
@@ -941,21 +938,15 @@ fn createImpl(
     if (vcheck < 0 or vcheck > 3) return map_out.setError("EEDI3: vcheck 0..3.");
 
     if (field > 1) {
-        if (d.vi.numFrames > math.maxInt(i32) / 2) return map_out.setError("EEDI3: clip too long.");
         d.vi.numFrames *= 2;
         vsh.muldivRational(&d.vi.fpsNum, &d.vi.fpsDen, 2, 1);
     }
     if (d.dh) {
         if (horizontal) {
-            if (d.vi.width > math.maxInt(i32) / 2) return map_out.setError("EEDI3: frame too large.");
             d.vi.width *= 2;
         } else {
-            if (d.vi.height > math.maxInt(i32) / 2) return map_out.setError("EEDI3: frame too large.");
             d.vi.height *= 2;
         }
-    }
-    if (!vkutil.checkVideoInfoFitsU32(&d.vi)) {
-        return map_out.setError("EEDI3: plane exceeds 4 GiB addressing limit.");
     }
 
     if (d.sclip) |sc| {
@@ -964,7 +955,7 @@ fn createImpl(
             return map_out.setError("EEDI3: sclip's format/dimensions/length must match the output.");
         }
     }
-    d.self_sclip = vcheck > 0 and d.sclip != null and d.sclip == d.node;
+    d.self_sclip = d.sclip != null and d.sclip == d.node;
 
     d.field = @intCast(field);
     d.mdis = @intCast(mdis);
@@ -1006,19 +997,12 @@ fn createImpl(
         const w: u32 = if (horizontal) in_h else in_w;
         const src_h: u32 = if (horizontal) in_w else in_h;
         const dst_h: u32 = if (horizontal) out_w else out_h;
-        const pw = std.math.add(u32, 2 * d.pad, w) catch return map_out.setError("EEDI3: frame too large.");
-        const pstride = vkutil.alignUpU32(pw, 8) catch return map_out.setError("EEDI3: frame too large.");
-        const t_stride = vkutil.alignUpU32(w, 16) catch return map_out.setError("EEDI3: frame too large.");
+        const pw: u32 = 2 * d.pad + w;
+        const pstride: u32 = std.mem.alignForward(u32, pw, 8);
+        const t_stride: u32 = std.mem.alignForward(u32, w, 16);
         const n_interp_max: u32 = (dst_h + 1) / 2;
         const compact_pad = !d.dh and src_h > 1;
         const pad_h_max: u32 = if (compact_pad) (src_h + 1) / 2 else src_h;
-
-        if (n_interp_max > 65535 or
-            vkutil.ceilDiv(pw, 16) > 65535 or
-            vkutil.ceilDiv(@max(src_h, dst_h), 8) > 65535)
-        {
-            return map_out.setError("EEDI3: frame dimensions exceed Vulkan dispatch limits.");
-        }
 
         const cfg = PlaneConfig{
             .w = w,
@@ -1132,75 +1116,72 @@ fn createImpl(
     }
     d.use_vc_bands = any_banded;
 
-    // Compute per-frame scratch layout and verify every sub-buffer stays under 4 GiB (u32 BDA offsets).
-    const have_scp = d.sclip != null and d.vcheck > 0;
-    const layoutScratch = struct {
-        fn build(dat: *Data, np: usize, horiz: bool, has_scp: bool) !void {
-            var arena: vkutil.ScratchArena = .{};
-            for (0..np) |p| {
-                const cfg = &dat.configs[dat.plane_cfg[p]];
-                const srcpad_bytes = try std.math.mul(u64, @as(u64, cfg.pstride) * cfg.pad_h_max, 4);
-                dat.scratch.slot_srcpad[p] = try arena.alloc(srcpad_bytes);
-                if (dat.hp) dat.scratch.slot_hpsrcpad[p] = try arena.alloc(srcpad_bytes);
-            }
-            // Alias chroma pbackt onto Y's pbackt only on the sequential fallback path (where interp(Y) finishes before interp(U,V)).
-            if (dat.vcheck > 0 and np > 1 and !dat.hp and !dat.use_vc_bands) {
-                const cfg0 = &dat.configs[dat.plane_cfg[0]];
-                dat.scratch.slot_pbackt[0] = try arena.alloc(try pbacktBytes(cfg0.w, cfg0.n_interp_max, dat.tpitch, false));
-                var chroma_arena: vkutil.ScratchArena = .{ .cursor = dat.scratch.slot_pbackt[0] };
-                for (1..np) |p| {
-                    const cfg = &dat.configs[dat.plane_cfg[p]];
-                    dat.scratch.slot_pbackt[p] = try chroma_arena.alloc(try pbacktBytes(cfg.w, cfg.n_interp_max, dat.tpitch, false));
-                }
-                arena.cursor = @max(arena.cursor, chroma_arena.cursor);
-            } else {
-                for (0..np) |p| {
-                    const cfg = &dat.configs[dat.plane_cfg[p]];
-                    dat.scratch.slot_pbackt[p] = try arena.alloc(try pbacktBytes(cfg.w, cfg.n_interp_max, dat.tpitch, dat.hp));
-                }
-            }
-            for (0..np) |p| {
-                const cfg = &dat.configs[dat.plane_cfg[p]];
-                dat.scratch.dmap[p] = try arena.alloc(try std.math.mul(u64, cfg.n_interp_max, cfg.w));
-                if (dat.vc_max_bands[p] > 1) {
-                    dat.scratch.vc_spec[p] = try arena.alloc(try std.math.mul(u64, @as(u64, dat.vc_max_bands[p] - 1) * cfg.w, dat.bytes));
-                }
-                if (horiz) {
-                    const tsrc_bytes = try std.math.mul(u64, @as(u64, cfg.t_stride) * cfg.src_h, dat.bytes);
-                    const tdst_bytes = try std.math.mul(u64, @as(u64, cfg.t_stride) * cfg.dst_h, dat.bytes);
-                    dat.scratch.t_src[p] = try arena.alloc(tsrc_bytes);
-                    dat.scratch.t_dst[p] = try arena.alloc(tdst_bytes);
-                    if (dat.vcheck > 0) {
-                        dat.scratch.t_dst2[p] = try arena.alloc(tdst_bytes);
-                        if (has_scp) {
-                            dat.scratch.t_scp[p] = if (dat.self_sclip) dat.scratch.t_src[p] else try arena.alloc(tdst_bytes);
-                        }
-                    }
-                } else if (dat.vcheck > 0) {
-                    const dst_tmp_bytes = try std.math.mul(u64, @as(u64, cfg.t_stride) * cfg.dst_h, dat.bytes);
-                    dat.scratch.dst_tmp[p] = try arena.alloc(dst_tmp_bytes);
-                }
-            }
-            if (dat.mclip != null) {
-                if (horiz and !dat.self_mclip) {
-                    const cfg0 = &dat.configs[dat.plane_cfg[0]];
-                    const tmask_bytes = try std.math.mul(u64, @as(u64, cfg0.t_stride) * cfg0.src_h, dat.mclip_bytes);
-                    dat.scratch.t_mask = try arena.alloc(tmask_bytes);
-                }
-                for (0..dat.n_cfg) |ci| {
-                    const cfg = &dat.configs[ci];
-                    const nwords: u64 = (cfg.w + 31) >> 5;
-                    const bm_bytes = try std.math.mul(u64, @as(u64, cfg.n_interp_max) * nwords, 4);
-                    const meta_bytes = try std.math.mul(u64, cfg.n_interp_max, 4);
-                    dat.scratch.bmask[ci] = try arena.alloc(bm_bytes);
-                    dat.scratch.row_active[ci] = try arena.alloc(meta_bytes);
-                    dat.scratch.row_order[ci] = try arena.alloc(meta_bytes);
-                }
-            }
-            dat.scratch.total_bytes = arena.totalBytes();
+    // Compute per-frame scratch layout.
+    const have_scp = d.sclip != null;
+    {
+        var arena: vkutil.ScratchArena = .{};
+        for (0..num_planes) |p| {
+            const cfg = &d.configs[d.plane_cfg[p]];
+            const srcpad_bytes = @as(u64, cfg.pstride) * cfg.pad_h_max * 4;
+            d.scratch.slot_srcpad[p] = arena.alloc(srcpad_bytes);
+            if (d.hp) d.scratch.slot_hpsrcpad[p] = arena.alloc(srcpad_bytes);
         }
-    }.build;
-    layoutScratch(&d, num_planes, horizontal, have_scp) catch return map_out.setError("EEDI3: frame too large.");
+        // Alias chroma pbackt onto Y's pbackt only on the sequential fallback path (where interp(Y) finishes before interp(U,V)).
+        if (d.vcheck > 0 and num_planes > 1 and !d.hp and !d.use_vc_bands) {
+            const cfg0 = &d.configs[d.plane_cfg[0]];
+            d.scratch.slot_pbackt[0] = arena.alloc(pbacktBytes(cfg0.w, cfg0.n_interp_max, d.tpitch, false));
+            var chroma_arena: vkutil.ScratchArena = .{ .cursor = d.scratch.slot_pbackt[0] };
+            for (1..num_planes) |p| {
+                const cfg = &d.configs[d.plane_cfg[p]];
+                d.scratch.slot_pbackt[p] = chroma_arena.alloc(pbacktBytes(cfg.w, cfg.n_interp_max, d.tpitch, false));
+            }
+            arena.cursor = @max(arena.cursor, chroma_arena.cursor);
+        } else {
+            for (0..num_planes) |p| {
+                const cfg = &d.configs[d.plane_cfg[p]];
+                d.scratch.slot_pbackt[p] = arena.alloc(pbacktBytes(cfg.w, cfg.n_interp_max, d.tpitch, d.hp));
+            }
+        }
+        for (0..num_planes) |p| {
+            const cfg = &d.configs[d.plane_cfg[p]];
+            d.scratch.dmap[p] = arena.alloc(@as(u64, cfg.n_interp_max) * cfg.w);
+            if (d.vc_max_bands[p] > 1) {
+                d.scratch.vc_spec[p] = arena.alloc(@as(u64, d.vc_max_bands[p] - 1) * cfg.w * d.bytes);
+            }
+            if (horizontal) {
+                const tsrc_bytes = @as(u64, cfg.t_stride) * cfg.src_h * d.bytes;
+                const tdst_bytes = @as(u64, cfg.t_stride) * cfg.dst_h * d.bytes;
+                d.scratch.t_src[p] = arena.alloc(tsrc_bytes);
+                d.scratch.t_dst[p] = arena.alloc(tdst_bytes);
+                if (d.vcheck > 0) {
+                    d.scratch.t_dst2[p] = arena.alloc(tdst_bytes);
+                    if (have_scp) {
+                        d.scratch.t_scp[p] = if (d.self_sclip) d.scratch.t_src[p] else arena.alloc(tdst_bytes);
+                    }
+                }
+            } else if (d.vcheck > 0) {
+                const dst_tmp_bytes = @as(u64, cfg.t_stride) * cfg.dst_h * d.bytes;
+                d.scratch.dst_tmp[p] = arena.alloc(dst_tmp_bytes);
+            }
+        }
+        if (d.mclip != null) {
+            if (horizontal and !d.self_mclip) {
+                const cfg0 = &d.configs[d.plane_cfg[0]];
+                const tmask_bytes = @as(u64, cfg0.t_stride) * cfg0.src_h * d.mclip_bytes;
+                d.scratch.t_mask = arena.alloc(tmask_bytes);
+            }
+            for (0..d.n_cfg) |ci| {
+                const cfg = &d.configs[ci];
+                const nwords: u64 = (cfg.w + 31) >> 5;
+                const bm_bytes = @as(u64, cfg.n_interp_max) * nwords * 4;
+                const meta_bytes = @as(u64, cfg.n_interp_max) * 4;
+                d.scratch.bmask[ci] = arena.alloc(bm_bytes);
+                d.scratch.row_active[ci] = arena.alloc(meta_bytes);
+                d.scratch.row_order[ci] = arena.alloc(meta_bytes);
+            }
+        }
+        d.scratch.total_bytes = arena.totalBytes();
+    }
 
     const spv_interp: []const u8 = if (d.hp)
         (if (use_wide) spv_hp_m20_wide else if (d.mdis <= 20) spv_hp_m20 else spv_hp_m40)
@@ -1218,7 +1199,6 @@ fn createImpl(
         .spv = spv_aux,
         .entry = padSrcEntry(d.fmt),
         .layout = d.layout_aux,
-        .debug_label = "eedi3_pad_src",
     }) catch {
         return map_out.setError("EEDI3: failed to create pad_src pipeline.");
     };
@@ -1227,7 +1207,6 @@ fn createImpl(
             .spv = spv_aux,
             .entry = "pad_hp",
             .layout = d.layout_aux,
-            .debug_label = "eedi3_pad_hp",
         }) catch {
             return map_out.setError("EEDI3: failed to create pad_hp pipeline.");
         };
@@ -1236,7 +1215,6 @@ fn createImpl(
         .spv = spv_aux,
         .entry = copyKeptEntry(d.fmt),
         .layout = d.layout_aux,
-        .debug_label = "eedi3_copy_kept",
     }) catch {
         return map_out.setError("EEDI3: failed to create copy_kept pipeline.");
     };
@@ -1254,7 +1232,6 @@ fn createImpl(
         .entry = interpEntry(d.hp, d.mclip != null, d.nrad),
         .layout = d.layout_interp,
         .spec_info = &mdis_spec_info,
-        .debug_label = if (d.hp) "eedi3_interp_hp" else "eedi3_interp",
     }) catch {
         return map_out.setError("EEDI3: failed to create interp pipeline.");
     };
@@ -1272,7 +1249,6 @@ fn createImpl(
             .layout = d.layout_aux,
             .spec_info = &vc_spec_info,
             .wg_invocations = if (use_vc_hi) sh.vc_wg_hi else sh.vc_wg_lo,
-            .debug_label = "eedi3_vcheck",
         }) catch {
             return map_out.setError("EEDI3: failed to create vcheck pipeline.");
         };
@@ -1283,7 +1259,6 @@ fn createImpl(
                 .layout = d.layout_aux,
                 .spec_info = &vc_spec_info,
                 .wg_invocations = sh.vc_wg_hi,
-                .debug_label = "eedi3_vcheck_fixup",
             }) catch {
                 return map_out.setError("EEDI3: failed to create vcheck_fixup pipeline.");
             };
@@ -1294,7 +1269,6 @@ fn createImpl(
             .spv = spv_transpose,
             .entry = transposeEntry(d.fmt),
             .layout = d.layout_aux,
-            .debug_label = "eedi3_transpose",
         }) catch {
             return map_out.setError("EEDI3: failed to create transpose pipeline.");
         };
@@ -1303,7 +1277,6 @@ fn createImpl(
                 .spv = spv_transpose,
                 .entry = transposeEntry(d.mclip_fmt),
                 .layout = d.layout_aux,
-                .debug_label = "eedi3_transpose_mask",
             }) catch {
                 return map_out.setError("EEDI3: failed to create mask transpose pipeline.");
             };
@@ -1314,7 +1287,6 @@ fn createImpl(
             .spv = spv_mask,
             .entry = prepBmaskEntry(d.mclip_fmt),
             .layout = d.layout_aux,
-            .debug_label = "eedi3_prep_bmask",
         }) catch {
             return map_out.setError("EEDI3: failed to create prep_bmask pipeline.");
         };
@@ -1322,7 +1294,6 @@ fn createImpl(
             .spv = spv_mask,
             .entry = "sort_rows",
             .layout = d.layout_aux,
-            .debug_label = "eedi3_sort_rows",
         }) catch {
             return map_out.setError("EEDI3: failed to create sort_rows pipeline.");
         };

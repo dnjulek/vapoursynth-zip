@@ -87,11 +87,6 @@ const Data = struct {
         defer cfg.pipe_lock.unlock(vkctx.threaded_io);
         if (cfg.built_stride.load(.monotonic) == stride_elems) return;
 
-        if (cfg.pipe_small != .null or cfg.pipe_vert != .null) {
-            // Only build once; stride is constant for constant-format clips.
-            return error.StrideChanged;
-        }
-
         const ctx = self.ctx.?;
         const spec_data = sh.SpecData{
             .width = cfg.w,
@@ -110,7 +105,6 @@ const Data = struct {
                     .entry = sh.entryNameRuntime(.small, self.fmt),
                     .layout = self.layout,
                     .spec_info = &spec_info,
-                    .debug_label = "GaussBlur",
                 });
             },
             .large, .pyramid => |m| {
@@ -121,7 +115,6 @@ const Data = struct {
                     .entry = sh.entryNameRuntime(vert_k, self.fmt),
                     .layout = self.layout,
                     .spec_info = &spec_info,
-                    .debug_label = "GaussBlur",
                 });
                 errdefer {
                     ctx.destroyPipeline(cfg.pipe_vert);
@@ -132,7 +125,6 @@ const Data = struct {
                     .entry = sh.entryNameRuntime(horiz_k, self.fmt),
                     .layout = self.layout,
                     .spec_info = &spec_info,
-                    .debug_label = "GaussBlur",
                 });
             },
         }
@@ -158,7 +150,7 @@ fn getFrame(
     }
     if (activation_reason != .AllFramesReady) return null;
 
-    const src = zapi.getFrameFilter(n, d.node) orelse return null;
+    const src = zapi.getFrameFilter(n, d.node).?;
     defer zapi.freeFrame(src);
 
     const ctx = d.ctx.?;
@@ -214,10 +206,6 @@ fn getFrame(
     // all vertical passes run in parallel behind a single compute barrier before horizontal passes.
     var tmp_base: u64 = 0;
     if (any_large) {
-        if (total_scratch_bytes >= (@as(u64, 1) << 32)) {
-            zapi.setFilterError("GaussBlur: large scratch buffer exceeds 4 GiB.");
-            return null;
-        }
         const scratch = vkutil.FrameScratch.createDeviceLocal(ctx, total_scratch_bytes) catch {
             vkutil.setFrameError(zapi, "GaussBlur: scratch buffer allocation failed");
             return null;
@@ -331,9 +319,6 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
     d.fmt = vkutil.validateStandardFormat(d.vi) orelse {
         return map_out.setError("GaussBlur: input bitdepth must be 8/16 (integer), 16 (half) or 32 (float), Gray/YUV/RGB.");
     };
-    if (!vkutil.checkVideoInfoFitsU32(d.vi)) {
-        return map_out.setError("GaussBlur: plane exceeds 4 GiB addressing limit.");
-    }
 
     const sub_w: u5 = @intCast(d.vi.format.subSamplingW);
     const sub_h: u5 = @intCast(d.vi.format.subSamplingH);
@@ -344,8 +329,6 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
         if (!math.isFinite(s) or s < 0)
             return map_out.setError("GaussBlur: sigma must be a finite value >= 0.");
     }
-
-    const threshold: u32 = default_large_threshold;
 
     const num_planes: usize = @intCast(d.vi.format.numPlanes);
     var any_proc = false;
@@ -404,12 +387,12 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
             return map_out.setError("GaussBlur: sigma too large for plane (radius >= dimension).");
         }
 
-        var mode: Mode = if (threshold == 0 or radius > threshold) .large else .small;
+        var mode: Mode = if (radius > default_large_threshold) .large else .small;
         var final_klen: u32 = klen;
         var final_radius: u32 = radius;
         var weights_buf: ?vkutil.FilterBuffer = null;
 
-        if (threshold > 0 and sig >= sh.pyramid_min_sigma and
+        if (sig >= sh.pyramid_min_sigma and
             pw >= sh.pyramid_min_dim and ph >= sh.pyramid_min_dim and
             (pw & 1) == 0 and (ph & 1) == 0)
         {

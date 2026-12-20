@@ -68,7 +68,7 @@ pub fn detect(
             }
         }
     }
-    return seen orelse .CPU;
+    return seen.?;
 }
 
 pub const CreateFn = *const fn (?*const vs.Map, ?*vs.Map, ?*anyopaque, ?*vs.Core, ?*const vs.API) callconv(.c) void;

@@ -784,7 +784,7 @@ fn getFrame(
     }
     if (activation_reason != .AllFramesReady) return null;
 
-    const src = zapi.getFrameFilter(n, d.node) orelse return null;
+    const src = zapi.getFrameFilter(n, d.node).?;
     defer zapi.freeFrame(src);
 
     const ctx = d.ctx.?;
@@ -1059,9 +1059,6 @@ pub fn create(
     const width = map_in.get(i32, "width").?;
     const height = map_in.get(i32, "height").?;
     if (width <= 0 or height <= 0) return map_out.setError("Resample: width/height must be positive.");
-    if (!vkutil.checkVideoInfoFitsU32(vi) or !vkutil.checkPlaneDimsFitU32(width, height, d.fmt.bytesPerSample())) {
-        return map_out.setError("Resample: plane exceeds 4 GiB addressing limit.");
-    }
     const subW: u5 = @intCast(vi.format.subSamplingW);
     const subH: u5 = @intCast(vi.format.subSamplingH);
     if ((width >> subW) <= 0 or (height >> subH) <= 0) {
@@ -1235,7 +1232,6 @@ pub fn create(
             .entry = sh.entryNameRuntime(.prep, d.fmt),
             .layout = d.layout,
             .spec_info = &si,
-            .debug_label = "Resample",
         }) catch {
             return map_out.setError("Resample: failed to build prep Vulkan pipeline.");
         };
@@ -1276,19 +1272,7 @@ pub fn create(
 
         const rx: f32 = @floatCast(@as(f64, @floatFromInt(dw)) / @abs(@as(f64, srcw_eff)));
         const ry: f32 = @floatCast(@as(f64, @floatFromInt(dh)) / @abs(@as(f64, srch_eff)));
-        const tstride_u64 = vkutil.alignUpChecked(@intCast(sw), 64) catch
-            return map_out.setError("Resample: frame too large.");
-        if (tstride_u64 > math.maxInt(i32)) {
-            return map_out.setError("Resample: frame too large.");
-        }
-        const tstride: i32 = @intCast(tstride_u64);
-        if (!d.polar) {
-            const tstride_bytes = std.math.mul(usize, @intCast(tstride), d.fmt.bytesPerSample()) catch
-                return map_out.setError("Resample: intermediate plane exceeds 4 GiB addressing limit.");
-            if (!vkutil.checkPlaneFitsU32(tstride_bytes, @intCast(dh))) {
-                return map_out.setError("Resample: intermediate plane exceeds 4 GiB addressing limit.");
-            }
-        }
+        const tstride: i32 = @intCast(std.mem.alignForward(u32, @intCast(sw), 64));
         var cfg = PlaneCfg{
             .sw = sw,
             .sh = sh_,
@@ -1405,7 +1389,6 @@ pub fn create(
                 .entry = sh.entryNameRuntime(if (cfg.p_use_smem) .polar_smem else .polar, d.fmt),
                 .layout = d.layout,
                 .spec_info = &si,
-                .debug_label = "Resample",
             }) catch {
                 return map_out.setError("Resample: failed to build polar pipeline.");
             };
@@ -1462,7 +1445,6 @@ pub fn create(
                 .entry = sh.entryNameRuntime(.pass_v, d.fmt),
                 .layout = d.layout,
                 .spec_info = &si_v,
-                .debug_label = "Resample",
             }) catch {
                 return map_out.setError("Resample: failed to build vertical pipeline.");
             };
@@ -1485,7 +1467,6 @@ pub fn create(
                 .entry = sh.entryNameRuntime(.pass_h, d.fmt),
                 .layout = d.layout,
                 .spec_info = &si_h,
-                .debug_label = "Resample",
             }) catch {
                 return map_out.setError("Resample: failed to build horizontal pipeline.");
             };

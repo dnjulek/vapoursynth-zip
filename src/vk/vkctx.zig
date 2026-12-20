@@ -62,19 +62,12 @@ pub const DeviceCaps = struct {
     max_wg_invocations: u32 = 256,
     max_compute_work_group_count: [3]u32 = .{ 65535, 65535, 65535 },
     max_shared_mem: u32 = 16384,
-    max_push_constants: u32 = 128,
     subgroup_size: u32 = 32,
     min_subgroup_size: u32 = 32,
     max_subgroup_size: u32 = 32,
     max_compute_workgroup_subgroups: u32 = 0,
     subgroup_size_control_compute: bool = false,
-    timestamp_period: f32 = 0.0,
-    timestamp_valid_bits: u32 = 0,
     shader_int64: bool = false,
-    shader_float16: bool = false,
-    shader_float64: bool = false,
-    has_exec_props: bool = false,
-    unified_memory: bool = false,
     /// Hardware shader core count (NVIDIA SMs via `VK_NV_shader_sm_builtins`, AMD CUs via
     /// `VK_AMD_shader_core_properties[2]`), or `0` when the driver does not report it.
     compute_units: u32 = 0,
@@ -126,10 +119,7 @@ pub const VkCtx = struct {
             }
             return error.VulkanHandlesFailed;
         }
-        if (handles.instance == null or handles.physicalDevice == null or handles.device == null or handles.getInstanceProcAddr == null) {
-            return error.VulkanHandlesFailed;
-        }
-
+        // `getVulkanHandles() == 0` guarantees all core handles are non-null (vsapi.cpp).
         const vk_inst: vk.Instance = @ptrCast(handles.instance.?);
         const vk_pdev: vk.PhysicalDevice = @ptrCast(handles.physicalDevice.?);
         const vk_dev: vk.Device = @ptrCast(handles.device.?);
@@ -140,20 +130,17 @@ pub const VkCtx = struct {
         vki.* = vk.InstanceWrapper.load(vk_inst, get_inst_proc);
         const inst = vk.InstanceProxy.init(vk_inst, vki);
 
-        const get_dev_proc = vki.dispatch.vkGetDeviceProcAddr orelse return error.VulkanHandlesFailed;
+        // `vkGetDeviceProcAddr` is mandatory in VSVulkanLoader::loadInstance.
         const vkd = try allocator.create(vk.DeviceWrapper);
         errdefer allocator.destroy(vkd);
-        vkd.* = vk.DeviceWrapper.load(vk_dev, get_dev_proc);
+        vkd.* = vk.DeviceWrapper.load(vk_dev, vki.dispatch.vkGetDeviceProcAddr.?);
         const dev = vk.DeviceProxy.init(vk_dev, vkd);
 
-        // Query authoritative physical device features & properties (`VSVulkan4.h:338-341`).
-        var f12: vk.PhysicalDeviceVulkan12Features = .{};
-        var f13: vk.PhysicalDeviceVulkan13Features = .{ .p_next = &f12 };
-        var f2: vk.PhysicalDeviceFeatures2 = .{ .p_next = &f13, .features = .{} };
+        // Query optional `shaderInt64` feature (enabled by VapourSynth iff reported by the physical device).
+        var f2: vk.PhysicalDeviceFeatures2 = .{ .features = .{} };
         inst.getPhysicalDeviceFeatures2(vk_pdev, &f2);
 
         // Enumerate supported physical-device extensions before querying optional vendor property structs.
-        var has_exec_props = false;
         var has_nv_sm = false;
         var has_amd_cu = false;
         var has_amd_cu2 = false;
@@ -165,10 +152,7 @@ pub const VkCtx = struct {
                     if (inst.enumerateDeviceExtensionProperties(vk_pdev, null, &ext_count, exts.ptr)) |_| {
                         for (exts[0..ext_count]) |e| {
                             const name = std.mem.sliceTo(&e.extension_name, 0);
-                            if (std.mem.eql(u8, name, "VK_KHR_pipeline_executable_properties")) {
-                                has_exec_props = (vkd.dispatch.vkGetPipelineExecutablePropertiesKHR != null and
-                                    vkd.dispatch.vkGetPipelineExecutableStatisticsKHR != null);
-                            } else if (std.mem.eql(u8, name, "VK_NV_shader_sm_builtins")) {
+                            if (std.mem.eql(u8, name, "VK_NV_shader_sm_builtins")) {
                                 has_nv_sm = true;
                             } else if (std.mem.eql(u8, name, "VK_AMD_shader_core_properties")) {
                                 has_amd_cu = true;
@@ -240,41 +224,20 @@ pub const VkCtx = struct {
             warps_per_cu = amd_cu_props.simd_per_compute_unit *| amd_cu_props.wavefronts_per_simd;
         }
 
-        // Query compute queue family timestampValidBits.
-        var qf_count: u32 = 0;
-        inst.getPhysicalDeviceQueueFamilyProperties2(vk_pdev, &qf_count, null);
-        var ts_bits: u32 = 0;
-        if (qf_count > 0 and handles.computeQueueFamily < qf_count) {
-            const qf_props = try allocator.alloc(vk.QueueFamilyProperties2, qf_count);
-            defer allocator.free(qf_props);
-            for (qf_props) |*q| q.* = .{ .queue_family_properties = undefined };
-            inst.getPhysicalDeviceQueueFamilyProperties2(vk_pdev, &qf_count, qf_props.ptr);
-            ts_bits = qf_props[handles.computeQueueFamily].queue_family_properties.timestamp_valid_bits;
-        }
-
-        var core_info: vsvk.CoreInfo = .{};
-        _ = vkapi.getVulkanCoreInfo.?(core, &core_info, &errbuf, errbuf.len);
-
+        // `subgroupSizeControl` is unconditionally enabled by VapourSynth (vsvulkan.h); only
+        // `requiredSubgroupSizeStages` covering compute varies per physical device.
         const caps: DeviceCaps = .{
             .vendor_id = props2.properties.vendor_id,
             .device_id = props2.properties.device_id,
             .max_wg_invocations = props2.properties.limits.max_compute_work_group_invocations,
             .max_compute_work_group_count = props2.properties.limits.max_compute_work_group_count,
             .max_shared_mem = props2.properties.limits.max_compute_shared_memory_size,
-            .max_push_constants = props2.properties.limits.max_push_constants_size,
             .subgroup_size = subgroup_props.subgroup_size,
             .min_subgroup_size = subgroup_size_props.min_subgroup_size,
             .max_subgroup_size = subgroup_size_props.max_subgroup_size,
             .max_compute_workgroup_subgroups = subgroup_size_props.max_compute_workgroup_subgroups,
-            .subgroup_size_control_compute = f13.subgroup_size_control == .true and
-                subgroup_size_props.required_subgroup_size_stages.compute,
-            .timestamp_period = props2.properties.limits.timestamp_period,
-            .timestamp_valid_bits = ts_bits,
+            .subgroup_size_control_compute = subgroup_size_props.required_subgroup_size_stages.compute,
             .shader_int64 = f2.features.shader_int_64 == .true,
-            .shader_float16 = f12.shader_float_16 == .true,
-            .shader_float64 = f2.features.shader_float_64 == .true,
-            .has_exec_props = has_exec_props,
-            .unified_memory = core_info.unifiedMemory != 0,
             .compute_units = compute_units,
             .warps_per_cu = warps_per_cu,
         };
@@ -316,9 +279,7 @@ pub const VkCtx = struct {
     }
 
     fn destroy(self: *VkCtx) void {
-        if (self.pipeline_cache != .null) {
-            self.dev.destroyPipelineCache(self.pipeline_cache, null);
-        }
+        self.dev.destroyPipelineCache(self.pipeline_cache, null);
         allocator.destroy(self.vkd);
         allocator.destroy(self.vki);
         allocator.destroy(self);
@@ -330,6 +291,7 @@ pub const VkCtx = struct {
     }
 
     pub fn createPushOnlyLayout(self: *const VkCtx, push_bytes: u32) !vk.PipelineLayout {
+        std.debug.assert(push_bytes > 0 and push_bytes <= 128);
         const range = vk.PushConstantRange{
             .stage_flags = .{ .compute = true },
             .offset = 0,
@@ -338,8 +300,8 @@ pub const VkCtx = struct {
         return try self.dev.createPipelineLayout(&.{
             .set_layout_count = 0,
             .p_set_layouts = null,
-            .push_constant_range_count = if (push_bytes > 0) 1 else 0,
-            .p_push_constant_ranges = if (push_bytes > 0) @ptrCast(&range) else null,
+            .push_constant_range_count = 1,
+            .p_push_constant_ranges = @ptrCast(&range),
         }, null);
     }
 
@@ -360,11 +322,10 @@ pub const VkCtx = struct {
         /// Workgroup invocation count used to check `maxComputeWorkgroupSubgroups`
         /// when applying the automatic AMD wave32 default (all non-vcheck kernels are <= 256).
         wg_invocations: u32 = 256,
-        debug_label: []const u8 = "",
     };
 
     pub fn createComputePipeline(self: *const VkCtx, spec: PipelineSpec) !vk.Pipeline {
-        if (spec.spv.len == 0 or spec.spv.len % 4 != 0) return error.InvalidSpirv;
+        std.debug.assert(spec.spv.len > 0 and spec.spv.len % 4 == 0);
         // Vulkan 1.4 guarantees `maintenance5`, so chain `VkShaderModuleCreateInfo` directly onto
         // `stage.p_next` (`gpufilter.h:1101-1111`) instead of creating long-lived `VkShaderModule`s.
         var scratch_words: ?[]u32 = null;
@@ -415,12 +376,8 @@ pub const VkCtx = struct {
         };
 
         var pipelines = [_]vk.Pipeline{.null};
-        const res = try self.dev.createComputePipelines(self.pipeline_cache, &.{info}, null, &pipelines);
-        const pipeline = pipelines[0];
-        if (res != .success and res != .pipeline_compile_required) {
-            return error.PipelineCreateFailed;
-        }
-        return pipeline;
+        _ = try self.dev.createComputePipelines(self.pipeline_cache, &.{info}, null, &pipelines);
+        return pipelines[0];
     }
 };
 

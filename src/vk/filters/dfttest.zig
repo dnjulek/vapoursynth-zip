@@ -439,7 +439,7 @@ fn getFrame(
             continue;
         }
         prev_idx = idx;
-        const f = zapi.getFrameFilter(idx, d.node) orelse return null;
+        const f = zapi.getFrameFilter(idx, d.node).?;
         frames[t] = f;
         unique_frames[n_uniq] = f;
         n_uniq += 1;
@@ -592,13 +592,8 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
     const bits: i32 = fmt.bitsPerSample;
     const depth_ok = (fmt.sampleType == .Float and bits == 32) or
         (fmt.sampleType == .Integer and bits >= 8 and bits <= 16);
-    if (!depth_ok or !d.vi.isConstant() or
-        (fmt.colorFamily != .Gray and fmt.colorFamily != .YUV and fmt.colorFamily != .RGB))
-    {
+    if (!depth_ok or !d.vi.isConstant()) {
         return map_out.setError("DFTTest: input must be 8-16 bit integer or 32 bit float, Gray/YUV/RGB, constant format.");
-    }
-    if (!vkutil.checkVideoInfoFitsU32(&d.vi)) {
-        return map_out.setError("DFTTest: plane exceeds 4 GiB addressing limit.");
     }
     d.bytes = @intCast(fmt.bytesPerSample);
 
@@ -702,10 +697,6 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
         if (ox > pw_in - 1 or (pw - pw_in - ox) > pw_in - 1 or oy > ph_in - 1 or (ph - ph_in - oy) > ph_in - 1)
             return map_out.setError("DFTTest: a processed plane is too small for the padded block layout.");
 
-        const nblk: u64 = @as(u64, @intCast(hn)) * @as(u64, @intCast(vn));
-        if (nblk >= (1 << 31))
-            return map_out.setError("DFTTest: frame too large.");
-
         // Align each plane's i32 accumulator to 256 bytes, with 4-element-aligned row stride for LDG.128.
         const acc_stride = std.mem.alignForward(u32, @intCast(pw_in), 4);
         const plane_bytes: u64 = @as(u64, acc_stride) * @as(u64, @intCast(ph_in)) * @sizeOf(i32);
@@ -723,8 +714,6 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
         d.acc_bytes += plane_bytes;
     }
     if (!any_plane) return map_out.setError("DFTTest: no planes to process.");
-    if (d.acc_bytes >= (1 << 32))
-        return map_out.setError("DFTTest: frame too large (device buffers exceed 4 GiB).");
 
     const win_parts = getWindow(radius, block_step, swin, sbeta, twin, tbeta) catch
         return map_out.setError("DFTTest: out of memory.");
@@ -986,14 +975,12 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
         .layout = d.layout_fused,
         .spec_info = &spec_info,
         .required_subgroup_size = 32,
-        .debug_label = "dfttest_fused",
     }) catch return map_out.setError("DFTTest: failed to create fused compute pipeline.");
 
     d.pipe_col2im = ctx.createComputePipeline(.{
         .spv = spv_col2im,
         .entry = finalizeEntry(src_fmt),
         .layout = d.layout_col2im,
-        .debug_label = "dfttest_finalize",
     }) catch return map_out.setError("DFTTest: failed to create finalize compute pipeline.");
 
     const data = allocator.create(Data) catch return map_out.setError("DFTTest: out of memory.");

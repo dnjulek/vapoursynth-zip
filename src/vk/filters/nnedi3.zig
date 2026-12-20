@@ -246,7 +246,7 @@ fn getFrame(
     }
     if (activation_reason != .AllFramesReady) return null;
 
-    const src = zapi.getFrameFilter(sn, d.node) orelse return null;
+    const src = zapi.getFrameFilter(sn, d.node).?;
     defer zapi.freeFrame(src);
 
     const ctx = d.ctx.?;
@@ -529,7 +529,6 @@ pub fn createWithWeights(
     }
 
     if (d.field > 1) {
-        if (d.vi_out.numFrames > std.math.maxInt(i32) / 2) return map_out.setError("NNEDI3: resulting clip is too long.");
         d.vi_out.numFrames *= 2;
         var fn_ = d.vi_out.fpsNum;
         var fd_ = d.vi_out.fpsDen;
@@ -538,11 +537,7 @@ pub fn createWithWeights(
         d.vi_out.fpsDen = fd_;
     }
     if (d.dh) {
-        if (d.vi_out.height > std.math.maxInt(i32) / 2) return map_out.setError("NNEDI3: frame too large.");
         d.vi_out.height *= 2;
-    }
-    if (!vkutil.checkVideoInfoFitsU32(&d.vi_out)) {
-        return map_out.setError("NNEDI3: plane exceeds 4 GiB addressing limit.");
     }
 
     var ps_old: PrescreenerOld = undefined;
@@ -696,7 +691,7 @@ pub fn createWithWeights(
         if (!g.process) continue;
         any_proc = true;
         g.rows = @divTrunc(g.h, 2);
-        if (g.rows < 1 or g.w < 1 or g.w >= 65536 or g.rows >= 65536) {
+        if (g.rows < 1) {
             return map_out.setError("NNEDI3: plane geometry out of range.");
         }
         g.pad_stride = @intCast(std.mem.alignForward(u32, @intCast(g.w + sh.margin_h * 2), 16));
@@ -810,7 +805,6 @@ pub fn createWithWeights(
         .spv = spv_pad_ps,
         .entry = sh.padPsEntryRuntime(.pad, d.fmt),
         .layout = d.layout_pad_ps,
-        .debug_label = "NNEDI3",
     }) catch {
         return map_out.setError("NNEDI3: failed to build pad pipeline.");
     };
@@ -822,7 +816,6 @@ pub fn createWithWeights(
             .layout = d.layout_pad_ps,
             .spec_info = &spec_info,
             .required_subgroup_size = 32,
-            .debug_label = "NNEDI3",
         }) catch {
             return map_out.setError("NNEDI3: failed to build prescreen pipeline.");
         };
@@ -834,7 +827,6 @@ pub fn createWithWeights(
         .layout = d.layout_predict,
         .spec_info = &spec_info,
         .required_subgroup_size = 32,
-        .debug_label = "NNEDI3",
     }) catch {
         return map_out.setError("NNEDI3: failed to build predict pipeline.");
     };
