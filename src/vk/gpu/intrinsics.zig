@@ -6,7 +6,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 
-pub const is_spirv = builtin.cpu.arch == .spirv32 or builtin.cpu.arch == .spirv64;
+pub const is_spirv = builtin.target.cpu.arch == .spirv32 or builtin.target.cpu.arch == .spirv64;
 
 /// GLSL.std.450 RoundEven (opcode 2): IEEE round-to-nearest-even, matching OpenCL `*_rte` / CUDA `rint`.
 pub inline fn roundEven(x: f32) f32 {

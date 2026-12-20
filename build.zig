@@ -221,6 +221,7 @@ pub fn build(b: *std.Build) !void {
         .target = target,
         .optimize = optimize,
     }) });
+    unit.use_llvm = true;
     unit.root_module.link_libc = true;
     unit.root_module.addImport("zigimg", zigimg_dependency.module("zigimg"));
     unit.root_module.addOptions("test_opts", test_opts);

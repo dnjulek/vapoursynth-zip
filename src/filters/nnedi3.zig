@@ -31,7 +31,7 @@ pub const margin_v: usize = 3;
 /// - 8 on AVX2+FMA (`haswell`, `x86_64_v3`)
 /// - 4 on SSE2 (`x86_64`, `x86_64-macos`) and AArch64 NEON
 pub const V: comptime_int = blk: {
-    if (builtin.cpu.arch == .x86_64) {
+    if (builtin.target.cpu.arch == .x86_64) {
         if (simd.use_avx512f) break :blk 16;
         if (simd.use_avx2 and simd.has_fma) break :blk 8;
         break :blk 4;

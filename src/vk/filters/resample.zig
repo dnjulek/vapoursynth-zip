@@ -23,7 +23,7 @@ const libm = struct {
     extern "c" fn log2f(x: f32) f32;
 };
 
-const besselJ1 = if (builtin.os.tag == .windows)
+const besselJ1 = if (builtin.target.os.tag == .windows)
     struct {
         extern "c" fn _j1(x: f64) f64;
     }._j1

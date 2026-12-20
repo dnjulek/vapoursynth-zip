@@ -405,7 +405,7 @@ pub fn packWeights(raw_weights: []const u8, p: PackParams) error{ InvalidWeights
                 q_sc[nns + nn] = @floatCast(1.0 / sw_hq[nns + nn]);
 
                 // Verify the overflow proof directly on the quantized integers in safe builds.
-                if (comptime builtin.mode.runtimeSafety()) {
+                if (comptime builtin.optimize.runtimeSafety()) {
                     var sum_sm: u64 = 0;
                     var sum_el: u64 = 0;
                     for (0..fs) |k| {
