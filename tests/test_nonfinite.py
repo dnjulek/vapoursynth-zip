@@ -210,6 +210,7 @@ MANIFEST = {
     ),
 }
 EXACT_LEN = {"Limiter", "Limiter@f16", "Limiter@int"}
+GPU_ONLY_FUNCS = {"FGrain", "GaussBlur", "Resample"}
 
 SETUP = """
 import sys
@@ -347,14 +348,19 @@ except vs.Error:
 
 
 @pytest.fixture(scope="module")
-def results():
+def results(core):
     pytest.importorskip("numpy")
     by_fn: dict[str, list] = {}
     for fn, cid, expr, _ in CASES:
         by_fn.setdefault(fn, []).append((cid, expr))
     out = {}
-    for cases in by_fn.values():
-        out.update(_run_function_cases(cases))
+    for fn, cases in by_fn.items():
+        base_fn = fn.split("@")[0]
+        if base_fn in GPU_ONLY_FUNCS and not hasattr(core.vszip, base_fn):
+            for cid, _ in cases:
+                out[cid] = "SKIPPED_NO_VULKAN"
+        else:
+            out.update(_run_function_cases(cases))
     return out
 
 
@@ -370,7 +376,12 @@ KNOWN_NONFINITE_OUTPUT: set[str] = set()  # extreme finite arg accepted -> inf/N
 
 def test_manifest_covers_every_float_parameter(core):
     """A new float parameter must be added to MANIFEST (and so to the matrix)."""
-    have = {(fn.split("@")[0], p) for fn, (_, params, _) in MANIFEST.items() for p in params}
+    have = {
+        (fn.split("@")[0], p)
+        for fn, (_, params, _) in MANIFEST.items()
+        if not (fn.split("@")[0] in GPU_ONLY_FUNCS and not hasattr(core.vszip, fn.split("@")[0]))
+        for p in params
+    }
     want = set()
     for f in core.vszip.functions():
         for arg in f.signature.split(";"):
@@ -400,6 +411,8 @@ def test_known_sets_are_real_cases():
 @pytest.mark.parametrize("cid", CASE_IDS)
 def test_never_crashes(results, cid):
     r = results[cid]
+    if r == "SKIPPED_NO_VULKAN":
+        pytest.skip("vszip built without Vulkan support (-Dvulkan=false)")
     if r.startswith("CRASH") and cid in KNOWN_CRASHES:
         pytest.xfail(f"known crash: {r}")
     assert not r.startswith("CRASH"), f"{cid}: {r}"
@@ -411,6 +424,8 @@ REJECT_IDS = [cid for cid in CASE_IDS if KIND[cid] in ("nonfinite", "overlong")]
 @pytest.mark.parametrize("cid", REJECT_IDS)
 def test_nonfinite_and_overlong_are_rejected(results, cid):
     r = results[cid]
+    if r == "SKIPPED_NO_VULKAN":
+        pytest.skip("vszip built without Vulkan support (-Dvulkan=false)")
     if cid in KNOWN_NOT_REJECTED or cid in KNOWN_CRASHES:
         if r == "REJECTED":
             pytest.fail(f"{cid} is fixed (now REJECTED): remove it from the known-bug sets")
@@ -424,6 +439,8 @@ EXTREME_IDS = [cid for cid in CASE_IDS if KIND[cid] == "extreme"]
 @pytest.mark.parametrize("cid", EXTREME_IDS)
 def test_extreme_finite_never_yields_nonfinite_output(results, cid):
     r = results[cid]
+    if r == "SKIPPED_NO_VULKAN":
+        pytest.skip("vszip built without Vulkan support (-Dvulkan=false)")
     if r == "ACCEPTED_NONFINITE_OUTPUT" and cid in KNOWN_NONFINITE_OUTPUT:
         pytest.xfail("known bug: finite argument narrowed to inf/NaN")
     assert r != "ACCEPTED_NONFINITE_OUTPUT", f"{cid}: accepted, but the frame has inf/NaN samples"

@@ -202,15 +202,17 @@ def test_golden_cases(golden, make_hdr, case):
         src = _dv(src, RPU_P8 if case.variant == "dovi8" else RPU_P5)
     args = {"src_csp": 1, **case.args}
     out = src.vszip.Tonemap(**args)
-    # Builds without FMA (the baseline x86_64 wheel, x86_64_v3-fma) round
-    # differently, as the project allows for non-bit-exact filters: single
-    # extreme pixels then move by up to 5 16-bit codes (measured over every
-    # case here) or ~1.2e-5 in float, and the (0-1 normalized) averages by at
-    # most 7e-8, which near 0 (centered float chroma) exceeds the relative
-    # 1e-6. A material matrix, curve or decode change moves the averages by
-    # far more than the 1e-6 absolute floor (~0.07 of a 16-bit code).
+    # Builds without FMA (the baseline x86_64 wheel, x86_64_v3-fma) or with
+    # different OS libm implementations (e.g. Apple libSystem on macOS ARM64)
+    # round differently, as the project allows for non-bit-exact filters:
+    # 1-ULP differences in libm expf/logf/cosf/sinf shift golden-section steps
+    # in saturate()/desatBounded() (max_delta=5e-5) for the perceptual/softclip
+    # 3D gamut LUTs, moving single extreme pixels by up to ~19 16-bit codes
+    # (~0.03%) and normalized averages by up to ~4e-6 (~0.25 of a 16-bit code).
+    # A material matrix, curve or decode change moves the averages by far more
+    # than the 1e-5 absolute floor.
     is_float = vs.core.get_video_format(case.fmt).sample_type == vs.FLOAT
-    golden.check("tonemap", case, out, extrema_abs=1e-4 if is_float else 8, avg_abs=1e-6)
+    golden.check("tonemap", case, out, extrema_abs=1e-4 if is_float else 32, avg_abs=1e-5)
 
 
 # --- format, size, props -----------------------------------------------------
