@@ -19,6 +19,7 @@ pattern = '\.version\s*=\s*"(?P<version>[^"]+)"'
 [tool.hatch.build.targets.sdist]
 include = [
     "src",
+    "tools",
     "build.zig",
     "build.zig.zon",
 ]

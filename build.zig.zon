@@ -19,6 +19,18 @@
             .hash = "vapoursynth-5.0.0-jLYMQ5-sAwAik9QdyapululCUPjFk9SDUL3ZPHIHanp4",
         },
 
+        .vulkan_zig = .{
+            .url = "git+https://github.com/Snektron/vulkan-zig.git#6727ebe2c764eb621a2b56c460b4acded72e76fd",
+            .hash = "vulkan-0.0.0-r7Ytx_KJAwA4dG8cx7pUBhfdqz80XWCV7xsCFHCA1upR",
+            .lazy = true,
+        },
+
+        .vulkan_headers = .{
+            .url = "https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v1.4.357.tar.gz",
+            .hash = "N-V-__8AAO2WewIbm0OeFBxoD5LxmEzZigF1yXmgGLuahMD5",
+            .lazy = true,
+        },
+
         .zigimg = .{
             // zig fetch --save git+https://github.com/zigimg/zigimg.git
             .url = "git+https://github.com/zigimg/zigimg.git#083d0304840a3f5fd547c2e2005148a18886c401",

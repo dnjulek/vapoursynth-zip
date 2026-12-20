@@ -5,6 +5,7 @@ const filter = @import("../filters/nlmeans.zig");
 const common = @import("../common.zig");
 const hz = @import("../helper.zig");
 const vszip = @import("../vszip.zig");
+const residency = @import("residency.zig");
 
 const vapoursynth = vszip.vapoursynth;
 const vs = vapoursynth.vapoursynth4;
@@ -12,8 +13,16 @@ const ZAPI = vapoursynth.ZAPI;
 
 const allocator = std.heap.c_allocator;
 pub const filter_name = "NLMeans";
-pub const params = "clip:vnode;d:int:opt;a:int:opt;s:int:opt;h:float:opt;channels:data:opt;" ++
+pub const residency_mode = residency.Mode.dual;
+pub const cpu_params = "clip:vnode;d:int:opt;a:int:opt;s:int:opt;h:float:opt;channels:data:opt;" ++
     "wmode:int:opt;wref:float:opt;rclip:vnode:opt;";
+pub const params = residency.dualParams(cpu_params);
+pub const return_type = residency.dual_return;
+pub const create = residency.dispatch(filter_name, &.{ "clip", "rclip" }, createCpu, struct {
+    fn f() residency.CreateFn {
+        return @import("../vk/filters/nlmeans.zig").create;
+    }
+}.f);
 
 const Ref = filter.Ref;
 const max_planes = (2 * filter.max_d + 1) * 3;
@@ -154,7 +163,7 @@ fn nlmFree(instance_data: ?*anyopaque, core: ?*vs.Core, vsapi: ?*const vs.API) c
     allocator.destroy(d);
 }
 
-pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core, vsapi: ?*const vs.API) callconv(.c) void {
+pub fn createCpu(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core, vsapi: ?*const vs.API) callconv(.c) void {
     var d: Data = .{};
 
     const zapi = ZAPI.init(vsapi, core, null);

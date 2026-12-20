@@ -9,6 +9,7 @@ const filter = @import("../filters/bm3d.zig");
 const bc = @import("../filters/bm3d_common.zig");
 const hz = @import("../helper.zig");
 const vszip = @import("../vszip.zig");
+const residency = @import("residency.zig");
 
 const vapoursynth = vszip.vapoursynth;
 const vs = vapoursynth.vapoursynth4;
@@ -17,9 +18,18 @@ const ZAPI = vapoursynth.ZAPI;
 const allocator = std.heap.c_allocator;
 
 pub const filter_name = "BM3D";
-pub const params = "clip:vnode;ref:vnode:opt;sigma:float[]:opt;block_step:int[]:opt;bm_range:int[]:opt;" ++
+pub const residency_mode = residency.Mode.dual;
+pub const cpu_params = "clip:vnode;ref:vnode:opt;sigma:float[]:opt;block_step:int[]:opt;bm_range:int[]:opt;" ++
     "radius:int:opt;ps_num:int[]:opt;ps_range:int[]:opt;chroma:int:opt;" ++
-    "bm_error_s:data[]:opt;transform_2d_s:data[]:opt;transform_1d_s:data[]:opt;";
+    "bm_error_s:data[]:opt;transform_2d_s:data[]:opt;transform_1d_s:data[]:opt;" ++
+    "extractor_exp:int:opt;zero_init:int:opt;fast_fused:int:opt;";
+pub const params = residency.dualParams(cpu_params);
+pub const return_type = residency.dual_return;
+pub const create = residency.dispatch(filter_name, &.{ "clip", "ref" }, createCpu, struct {
+    fn f() residency.CreateFn {
+        return @import("../vk/filters/bm3d.zig").create;
+    }
+}.f);
 
 const PlaneEntry = struct {
     p: filter.Params,
@@ -235,7 +245,7 @@ fn perPlaneStr(comptime T: type, map_in: anytype, comptime key: [:0]const u8, ba
     return v;
 }
 
-pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core, vsapi: ?*const vs.API) callconv(.c) void {
+pub fn createCpu(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core, vsapi: ?*const vs.API) callconv(.c) void {
     const name = filter_name;
     var d: Data = .{};
     const zapi = ZAPI.init(vsapi, core, null);

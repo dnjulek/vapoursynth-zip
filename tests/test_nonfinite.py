@@ -116,6 +116,36 @@ MANIFEST = {
          [("alpha", 0.2), ("beta", 0.25), ("gamma", 20.0), ("vthresh0", 32.0), ("vthresh1", 64.0), ("vthresh2", 4.0)]},
         {},
     ),
+    "FGrain": (
+        "gs.vszip.FGrain({a})",
+        {"grain_radius_mean": (False, 0.1, 1), "grain_radius_std": (False, 0.0, 1), "sigma": (False, 0.8, 1)},
+        {},
+    ),
+    "GaussBlur": (
+        "cs.vszip.GaussBlur({a})",
+        {"sigma": (True, 0.5, 3)},
+        {},
+    ),
+    "Resample": (
+        "cs.vszip.Resample(32, 32, {a})",
+        {
+            "clamp": (False, 0.0, 1),
+            "blur": (False, 1.0, 1),
+            "taper": (False, 0.0, 1),
+            "radius": (False, 3.0, 1),
+            "param1": (False, 0.0, 1),
+            "param2": (False, 0.5, 1),
+            "src_width": (False, 64.0, 1),
+            "src_height": (False, 64.0, 1),
+            "sx": (False, 0.0, 1),
+            "sy": (False, 0.0, 1),
+            "antiring": (False, 0.0, 1),
+            "sigmoid_center": (False, 0.75, 1),
+            "sigmoid_slope": (False, 6.5, 1),
+            "min_luma": (False, 0.0, 1),
+        },
+        {},
+    ),
     "LimitFilter": (
         "c16.vszip.LimitFilter(c16, {a})",
         {"dark_thr": (True, 1.0, 3), "bright_thr": (True, 1.0, 3), "elast": (True, 2.0, 3)},
@@ -197,10 +227,19 @@ rgb8 = core.std.BlankClip(None, 64, 64, vs.RGB24, length=1, color=[80, 120, 160]
 nan, inf = float('nan'), float('inf')
 
 def finite_output(clip):
-    with clip.get_frame(0) as f:
-        if f.format.sample_type != vs.FLOAT:
-            return True
-        return all(bool(np.isfinite(np.asarray(f[p])).all()) for p in range(f.format.num_planes))
+    if getattr(clip, "flags", 0) or True:
+        try:
+            with clip.get_frame(0) as f:
+                if f.format.sample_type != vs.FLOAT:
+                    return True
+                return all(bool(np.isfinite(np.asarray(f[p])).all()) for p in range(f.format.num_planes))
+        except vs.Error as e:
+            if "GPU resident" not in str(e):
+                raise
+            with clip.std.GPUDownload().get_frame(0) as f:
+                if f.format.sample_type != vs.FLOAT:
+                    return True
+                return all(bool(np.isfinite(np.asarray(f[p])).all()) for p in range(f.format.num_planes))
 """
 
 NONFINITE = {"nan": "nan", "+inf": "inf", "-inf": "-inf"}

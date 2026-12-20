@@ -10,6 +10,7 @@ const vapoursynth = @import("vapoursynth");
 
 const hz = @import("../helper.zig");
 const core = @import("../filters/deband_placebo.zig");
+const residency = @import("residency.zig");
 
 const vs = vapoursynth.vapoursynth4;
 const ZAPI = vapoursynth.ZAPI;
@@ -17,8 +18,16 @@ const ZAPI = vapoursynth.ZAPI;
 const allocator = core.allocator;
 
 pub const filter_name = "DebandPlacebo";
-pub const params = "clip:vnode;iterations:int[]:opt;threshold:float[]:opt;radius:float[]:opt;" ++
+pub const residency_mode = residency.Mode.dual;
+pub const cpu_params = "clip:vnode;iterations:int[]:opt;threshold:float[]:opt;radius:float[]:opt;" ++
     "grain:float[]:opt;planes:int[]:opt:empty;dither:int:opt;dither_algo:int:opt;";
+pub const params = residency.dualParams(cpu_params);
+pub const return_type = residency.dual_return;
+pub const create = residency.dispatch(filter_name, &.{"clip"}, createCpu, struct {
+    fn f() residency.CreateFn {
+        return @import("../vk/filters/deband.zig").create;
+    }
+}.f);
 
 const Data = struct {
     node: ?*vs.Node = null,
@@ -137,7 +146,7 @@ fn parseFloatArray(map_in: ZAPI.ZMap(?*const vs.Map), map_out: ZAPI.ZMap(?*vs.Ma
     return out;
 }
 
-pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core_ptr: ?*vs.Core, vsapi: ?*const vs.API) callconv(.c) void {
+pub fn createCpu(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core_ptr: ?*vs.Core, vsapi: ?*const vs.API) callconv(.c) void {
     var d: Data = .{};
     var keep = false;
     defer if (!keep) d.deinit(vsapi.?);

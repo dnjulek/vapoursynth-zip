@@ -10,6 +10,7 @@ const vapoursynth = @import("vapoursynth");
 const common = @import("../common.zig");
 const hz = @import("../helper.zig");
 const core = @import("../filters/dfttest.zig");
+const residency = @import("residency.zig");
 
 const vs = vapoursynth.vapoursynth4;
 const ZAPI = vapoursynth.ZAPI;
@@ -18,11 +19,19 @@ const allocator = core.allocator;
 const Scratch = core.Scratch;
 
 pub const filter_name = "DFTTest";
-pub const params = "clip:vnode;ftype:int:opt;sigma:float:opt;sigma2:float:opt;pmin:float:opt;" ++
+pub const residency_mode = residency.Mode.dual;
+pub const cpu_params = "clip:vnode;ftype:int:opt;sigma:float:opt;sigma2:float:opt;pmin:float:opt;" ++
     "pmax:float:opt;sbsize:int:opt;sosize:int:opt;tbsize:int:opt;swin:int:opt;" ++
     "twin:int:opt;sbeta:float:opt;tbeta:float:opt;zmean:int:opt;f0beta:float:opt;" ++
     "slocation:float[]:opt;ssx:float[]:opt;ssy:float[]:opt;sst:float[]:opt;" ++
     "ssystem:int:opt;planes:int[]:opt;";
+pub const params = residency.dualParams(cpu_params);
+pub const return_type = residency.dual_return;
+pub const create = residency.dispatch(filter_name, &.{"clip"}, createCpu, struct {
+    fn f() residency.CreateFn {
+        return @import("../vk/filters/dfttest.zig").create;
+    }
+}.f);
 
 const Data = struct {
     node: ?*vs.Node = null,
@@ -141,7 +150,7 @@ fn free(instance_data: ?*anyopaque, _: ?*vs.Core, vsapi: ?*const vs.API) callcon
     allocator.destroy(d);
 }
 
-pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core_ptr: ?*vs.Core, vsapi: ?*const vs.API) callconv(.c) void {
+pub fn createCpu(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core_ptr: ?*vs.Core, vsapi: ?*const vs.API) callconv(.c) void {
     var d: Data = .{};
     var keep = false;
     defer if (!keep) d.deinit(vsapi.?);

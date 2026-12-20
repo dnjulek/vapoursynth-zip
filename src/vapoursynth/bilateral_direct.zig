@@ -11,6 +11,7 @@ const vapoursynth = @import("vapoursynth");
 
 const hz = @import("../helper.zig");
 const core = @import("../filters/bilateral_direct.zig");
+const residency = @import("residency.zig");
 
 const vs = vapoursynth.vapoursynth4;
 const ZAPI = vapoursynth.ZAPI;
@@ -18,8 +19,16 @@ const ZAPI = vapoursynth.ZAPI;
 const allocator = core.allocator;
 
 pub const filter_name = "BilateralDirect";
-pub const params = "clip:vnode;sigma_spatial:float[]:opt;sigma_color:float[]:opt;" ++
-    "radius:int[]:opt;ref:vnode:opt;planes:int[]:opt:empty;";
+pub const residency_mode = residency.Mode.dual;
+pub const cpu_params = "clip:vnode;sigma_spatial:float[]:opt;sigma_color:float[]:opt;" ++
+    "radius:int[]:opt;ref:vnode:opt;planes:int[]:opt:empty;use_shared_memory:int:opt;";
+pub const params = residency.dualParams(cpu_params);
+pub const return_type = residency.dual_return;
+pub const create = residency.dispatch(filter_name, &.{ "clip", "ref" }, createCpu, struct {
+    fn f() residency.CreateFn {
+        return @import("../vk/filters/bilateral.zig").create;
+    }
+}.f);
 
 const Data = struct {
     node: ?*vs.Node = null,
@@ -117,7 +126,7 @@ fn selectGetFrame(comptime is_float: bool, bits: i32, join: bool) vs.FilterGetFr
     }
 }
 
-pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core_ptr: ?*vs.Core, vsapi: ?*const vs.API) callconv(.c) void {
+pub fn createCpu(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core_ptr: ?*vs.Core, vsapi: ?*const vs.API) callconv(.c) void {
     var d: Data = .{};
     var keep = false;
     defer if (!keep) d.deinit(vsapi.?);

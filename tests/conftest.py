@@ -126,6 +126,19 @@ def core() -> vs.Core:
 
 
 @pytest.fixture(scope="session")
+def vulkan_gpu(core: vs.Core) -> bool:
+    """True when vszip is built with Vulkan support and a usable compute device exists."""
+    if not hasattr(core.vszip, "GaussBlur"):
+        pytest.skip("vszip built without Vulkan support (-Dvulkan=false)")
+    try:
+        clip = core.std.BlankClip(width=16, height=16, format=vs.GRAY8, length=1).std.GPUUpload()
+        _ = core.vszip.GaussBlur(clip, sigma=1.0).std.GPUDownload().get_frame(0)
+    except vs.Error as e:
+        pytest.skip(f"no usable Vulkan compute device on this host: {e}")
+    return True
+
+
+@pytest.fixture(scope="session")
 def src_rgb(core: vs.Core) -> vs.VideoNode:
     """Single-frame 640x320 RGB24 crop of the test image."""
     clip = core.vszip.ImageRead(str(IMAGE))

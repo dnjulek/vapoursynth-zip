@@ -128,6 +128,39 @@ def repack(clip: vs.VideoNode) -> vs.VideoNode:
     return clip.std.FlipVertical().std.FlipVertical()
 
 
+# --- GPU residency helpers --------------------------------------------------
+
+
+def dl(clip: vs.VideoNode) -> vs.VideoNode:
+    """Explicitly download a GPU-resident clip to host memory."""
+    return clip.std.GPUDownload()
+
+
+def planes(clip: vs.VideoNode, n: int = 0):
+    """Return a list of copied NumPy arrays for every plane of frame `n`."""
+    import numpy as np
+
+    with clip.get_frame(n) as f:
+        return [np.asarray(f[p]).copy() for p in range(f.format.num_planes)]
+
+
+def assert_gpu_frame(clip: vs.VideoNode, n: int = 0) -> None:
+    """Assert frame `n` is GPU-resident (host pixel access raises GPU resident error)."""
+    import pytest
+
+    with clip.get_frame(n) as f:
+        with pytest.raises(vs.Error, match="GPU resident"):
+            _ = f[0]
+
+
+def assert_cpu_frame(clip: vs.VideoNode, n: int = 0) -> None:
+    """Assert frame `n` is CPU-resident (host pixel access succeeds)."""
+    import numpy as np
+
+    with clip.get_frame(n) as f:
+        assert np.asarray(f[0]).size > 0
+
+
 # --- minimal PNG encoder ----------------------------------------------------
 
 _PNG_SIG = b"\x89PNG\r\n\x1a\n"

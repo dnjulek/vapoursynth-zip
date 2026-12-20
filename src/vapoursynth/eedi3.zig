@@ -2,6 +2,7 @@ const std = @import("std");
 const vapoursynth = @import("vapoursynth");
 const hz = @import("../helper.zig");
 const math = std.math;
+const residency = @import("residency.zig");
 
 const vs = vapoursynth.vapoursynth4;
 const vsh = vapoursynth.vshelper;
@@ -197,12 +198,22 @@ pub const H = Entry(true);
 fn Entry(comptime horizontal: bool) type {
     return struct {
         pub const filter_name = if (horizontal) "EEDI3H" else "EEDI3";
-        pub const params = "clip:vnode;field:int;dh:int:opt;alpha:float:opt;beta:float:opt;gamma:float:opt;nrad:int:opt;mdis:int:opt;hp:int:opt;" ++
+        pub const residency_mode = residency.Mode.dual;
+        pub const cpu_params = "clip:vnode;field:int;dh:int:opt;alpha:float:opt;beta:float:opt;gamma:float:opt;nrad:int:opt;mdis:int:opt;hp:int:opt;" ++
             "vcheck:int:opt;vthresh0:float:opt;vthresh1:float:opt;vthresh2:float:opt;sclip:vnode:opt;mclip:vnode:opt;";
+        pub const params = residency.dualParams(cpu_params);
+        pub const return_type = residency.dual_return;
 
-        pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core_ptr: ?*vs.Core, vsapi: ?*const vs.API) callconv(.c) void {
+        pub fn createCpu(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core_ptr: ?*vs.Core, vsapi: ?*const vs.API) callconv(.c) void {
             createImpl(horizontal, filter_name, in, out, core_ptr, vsapi);
         }
+
+        pub const create = residency.dispatch(filter_name, &.{ "clip", "sclip", "mclip" }, createCpu, struct {
+            fn f() residency.CreateFn {
+                const vk_eedi3 = @import("../vk/filters/eedi3.zig");
+                return if (horizontal) vk_eedi3.createEEDI3H else vk_eedi3.createEEDI3;
+            }
+        }.f);
     };
 }
 

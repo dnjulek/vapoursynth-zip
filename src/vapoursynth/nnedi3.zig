@@ -5,6 +5,7 @@ const zon = @import("zon");
 
 const hz = @import("../helper.zig");
 const core = @import("../filters/nnedi3.zig");
+const residency = @import("residency.zig");
 
 const vs = vapoursynth.vapoursynth4;
 const vsh = vapoursynth.vshelper;
@@ -14,7 +15,23 @@ const allocator = core.allocator;
 const Scratch = core.Scratch;
 
 pub const filter_name = "NNEDI3";
-pub const params = "clip:vnode;field:int;dh:int:opt;planes:int[]:opt;nsize:int:opt;nns:int:opt;qual:int:opt;etype:int:opt;pscrn:int:opt;int16_predictor:int:opt;";
+pub const residency_mode = residency.Mode.dual;
+pub const cpu_params = "clip:vnode;field:int;dh:int:opt;planes:int[]:opt;nsize:int:opt;nns:int:opt;qual:int:opt;etype:int:opt;pscrn:int:opt;int16_predictor:int:opt;";
+pub const params = residency.dualParams(cpu_params);
+pub const return_type = residency.dual_return;
+pub const create = residency.dispatch(filter_name, &.{"clip"}, createCpu, struct {
+    fn f() residency.CreateFn {
+        return createGpu;
+    }
+}.f);
+
+fn createGpu(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core_ptr: ?*vs.Core, vsapi: ?*const vs.API) callconv(.c) void {
+    const zapi = ZAPI.init(vsapi, core_ptr, null);
+    const map_out = zapi.initZMap(out);
+    var raw = acquireWeights(&zapi, map_out) catch return;
+    defer raw.deinit();
+    @import("../vk/filters/nnedi3.zig").createWithWeights(in, out, core_ptr, vsapi, raw.bytes);
+}
 
 const Data = struct {
     node: ?*vs.Node = null,
@@ -165,7 +182,7 @@ fn acquireWeights(zapi: *const ZAPI, map_out: ZAPI.ZMap(?*vs.Map)) error{Weights
     };
 }
 
-pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core_ptr: ?*vs.Core, vsapi: ?*const vs.API) callconv(.c) void {
+pub fn createCpu(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core_ptr: ?*vs.Core, vsapi: ?*const vs.API) callconv(.c) void {
     var d: Data = .{};
     var keep = false;
     defer if (!keep) d.deinit(vsapi.?);

@@ -4,6 +4,7 @@ const math = std.math;
 const filter_ssim = @import("../filters/ssimulacra2.zig");
 const hz = @import("../helper.zig");
 const vszip = @import("../vszip.zig");
+const residency = @import("residency.zig");
 
 const vapoursynth = vszip.vapoursynth;
 const vs = vapoursynth.vapoursynth4;
@@ -12,7 +13,15 @@ const ZAPI = vapoursynth.ZAPI;
 
 const allocator = std.heap.c_allocator;
 pub const filter_name = "SSIMULACRA2";
-pub const params = "reference:vnode;distorted:vnode;";
+pub const residency_mode = residency.Mode.dual;
+pub const cpu_params = "reference:vnode;distorted:vnode;";
+pub const params = residency.dualParams(cpu_params);
+pub const return_type = residency.dual_return;
+pub const create = residency.dispatch(filter_name, &.{ "reference", "distorted" }, createCpu, struct {
+    fn f() residency.CreateFn {
+        return @import("../vk/filters/ssimulacra2.zig").create;
+    }
+}.f);
 const Scratch = []align(vszip.vec_len) f32;
 
 /// How one clip's frames are read: native RGB (int via LUT, or f32), YUV
@@ -113,7 +122,7 @@ fn ssimulacraFree(instance_data: ?*anyopaque, core: ?*vs.Core, vsapi: ?*const vs
     allocator.destroy(d);
 }
 
-pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core, vsapi: ?*const vs.API) callconv(.c) void {
+pub fn createCpu(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core, vsapi: ?*const vs.API) callconv(.c) void {
     var d: Data = .{};
 
     const zapi = ZAPI.init(vsapi, core, null);
