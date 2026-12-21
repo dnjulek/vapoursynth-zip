@@ -1,9 +1,9 @@
 .{
     .name = .vszip,
-    .version = "24.0.0",
+    .version = "25.0.0",
     .paths = .{""},
     .fingerprint = 0x7466a154dbe09310,
-    .minimum_zig_version = "0.17.0",
+    .minimum_zig_version = "0.17.1",
     .dependencies = .{
         .avisynth = .{
             // zig fetch --save git+https://github.com/dnjulek/avisynth-zig.git
