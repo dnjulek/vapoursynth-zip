@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 25.0.0
 
 Changes since 24.0.0.
 
@@ -10,9 +10,9 @@ Changes since 24.0.0.
   - Embeds 46 Zig-compiled, `spirv-opt`-optimized, `spirv-val`-validated Vulkan 1.4 SPIR-V compute kernels (`-Dvulkan=true` by default; `-Dvulkan=false` and AviSynth+ builds remain CPU-only).
   - Dual CPU/GPU filters accept `vnode:all` and automatically dispatch to CPU or Vulkan GPU based on input frame residency (mixed CPU/GPU clip combinations are rejected): **DebandPlacebo**, **BilateralDirect**, **NNEDI3**, **EEDI3**, **EEDI3H**, **NLMeans**, **DFTTest**, **BM3D** (unified aggregated output), and **SSIMULACRA2**.
   - GPU-only Vulkan filters (`vnode:gpu`):
-    - **GaussBlur** (`vszip.GaussBlur`): separable 2D Gaussian blur (`u8`–`u16`, `f16`, `f32`).
+    - **GaussBlur** (`vszip.GaussBlur`): separable 2D Gaussian blur (`u8`/`u16`, `f16`, `f32`).
     - **FGrain** (`vszip.FGrain`): film-grain synthesis (`GRAYS`, 32-bit float Gray).
-    - **Resample** (`vszip.Resample`): 2D separable and polar resampler (`u8`–`u16`, `f16`, `f32`).
+    - **Resample** (`vszip.Resample`): 2D separable and polar resampler (`u8`/`u16`, `f16`, `f32`).
 - **NNEDI3** (`vszip.NNEDI3` and `avszip_NNEDI3`, plus Vulkan GPU backend in VapourSynth):
   - Edge-directed image doubler/deinterlacer with SIMD CPU backend (AVX-512F / AVX2 / SSE2 / NEON) and neuron-major INT16-HQ predictor (default on, with FP32 gating for sensitive nets and FP32 fallback).
   - Bundles `nnedi3_weights.bin` with SHA-256 verification (installed beside the plugin on VapourSynth with optional `-Dembed_weights=true`; always embedded in `avszip.dll`).
@@ -34,6 +34,7 @@ Changes since 24.0.0.
 
 - **EEDI3 / EEDI3H (VapourSynth and AviSynth+):** fixed subsampled chroma `mclip` coordinate mapping and odd-axis `vcheck` handling.
 - **DebandF3K (float):** scaled `sample_mode=6/7` float epsilons by `1/65535` so `f32` matches `u16` on gentle gradients.
+- **Tonemap:** evaluate scalar LUT setup transcendentals in `f64` before rounding to `f32` for better precision and cross-OS consistency (Linux, Windows, macOS ARM64).
 - **Packaging (`hatch_build.py`):** isolated per-variant Zig build prefixes so stale libraries in `zig-out` are not swept into built wheels.
 
 ### Performance
