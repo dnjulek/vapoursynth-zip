@@ -49,20 +49,22 @@ const Data = struct {
     cache: bc.TemporalCache = undefined,
 
     pool_lock: std.Io.Mutex = .init,
-    pool: std.AutoHashMap(std.Thread.Id, *filter.Scratch) = undefined,
+    pool: std.ArrayList(*filter.Scratch) = .empty,
 };
 
 fn acquireScratch(d: *Data) ?*filter.Scratch {
-    const tid = std.Thread.getCurrentId();
+    {
+        d.pool_lock.lockUncancelable(vszip.io);
+        defer d.pool_lock.unlock(vszip.io);
+        if (d.pool.pop()) |sc| return sc;
+    }
+    return filter.Scratch.create() catch null;
+}
+
+fn releaseScratch(d: *Data, sc: *filter.Scratch) void {
     d.pool_lock.lockUncancelable(vszip.io);
     defer d.pool_lock.unlock(vszip.io);
-    if (d.pool.get(tid)) |sc| return sc;
-    const sc = filter.Scratch.create() catch return null;
-    d.pool.put(tid, sc) catch {
-        sc.destroy();
-        return null;
-    };
-    return sc;
+    d.pool.append(allocator, sc) catch sc.destroy();
 }
 
 fn Spatial(comptime final: bool, comptime name: []const u8) type {
@@ -84,6 +86,7 @@ fn Spatial(comptime final: bool, comptime name: []const u8) type {
             const dst = src.newVideoFrameCopyPlanes(d.process);
 
             const sc = acquireScratch(d) orelse return hz.frameOom(&zapi, name, dst);
+            defer releaseScratch(d, sc);
             for (d.entries[0..d.n_entries], 0..) |*e, ei| {
                 const ring = sc.ringFor(ei, &e.p) catch return hz.frameOom(&zapi, name, dst);
                 var srcs: [3]filter.PlaneIn = undefined;
@@ -205,6 +208,7 @@ fn Temporal(comptime final: bool, comptime name: []const u8) type {
 
             const dst = fr.src[@intCast(n - lo)].newVideoFrameCopyPlanes(d.process);
             const sc = acquireScratch(d) orelse return hz.frameOom(&zapi, name, dst);
+            defer releaseScratch(d, sc);
             const stages: Stages = .{ .d = d, .fr = &fr, .sc = sc };
             const out: Out = .{ .dst = dst };
             d.cache.produce(n, &stages, &out) catch return hz.frameOom(&zapi, name, dst);
@@ -216,9 +220,8 @@ fn Temporal(comptime final: bool, comptime name: []const u8) type {
 fn bm3dFree(instance_data: ?*anyopaque, core: ?*vs.Core, vsapi: ?*const vs.API) callconv(.c) void {
     const d: *Data = @ptrCast(@alignCast(instance_data));
     const zapi = ZAPI.init(vsapi, core, null);
-    var it = d.pool.valueIterator();
-    while (it.next()) |sc| sc.*.destroy();
-    d.pool.deinit();
+    for (d.pool.items) |sc| sc.destroy();
+    d.pool.deinit(allocator);
     if (d.radius > 0) d.cache.deinit();
     zapi.freeNode(d.node);
     zapi.freeNode(d.ref_node);
@@ -398,8 +401,6 @@ pub fn createCpu(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.C
 
     const data = allocator.create(Data) catch return fail(map_out, "out of memory.");
     data.* = d;
-    data.pool_lock = .init;
-    data.pool = std.AutoHashMap(std.Thread.Id, *filter.Scratch).init(allocator);
     keep = true;
 
     const gf: vs.FilterGetFrame = if (d.radius == 0)

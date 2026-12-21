@@ -28,8 +28,23 @@ const Data = struct {
     k: core.Data = .{},
 
     pool_lock: std.Io.Mutex = .init,
-    pool: std.AutoHashMap(std.Thread.Id, *Scratch) = undefined,
+    pool: std.ArrayList(*Scratch) = .empty,
 };
+
+fn acquireScratch(d: *Data, alloc_w: u32, alloc_stride: u32, alloc_n_interp: u32, srcT_rows: u32, dstT_rows: u32, elem_size: u32) ?*Scratch {
+    {
+        d.pool_lock.lockUncancelable(io);
+        defer d.pool_lock.unlock(io);
+        if (d.pool.pop()) |s| return s;
+    }
+    return allocScratch(alloc_w, alloc_stride, alloc_n_interp, d.k.hp, srcT_rows, dstT_rows, elem_size) catch null;
+}
+
+fn releaseScratch(d: *Data, s: *Scratch) void {
+    d.pool_lock.lockUncancelable(io);
+    defer d.pool_lock.unlock(io);
+    d.pool.append(allocator, s) catch freeScratch(s);
+}
 
 fn Filter(comptime T: type) type {
     return struct {
@@ -66,7 +81,7 @@ fn Filter(comptime T: type) type {
                 }
                 if (d.k.field > 1) field = @as(u8, @intCast(n & 1)) ^ field;
 
-                // Size the per-thread scratch off plane 0. The internal pipeline is
+                // Size the per-request scratch off plane 0. The internal pipeline is
                 // vertical, so the horizontal path sizes its line buffers off the source
                 // HEIGHT (the transposed line length) and requests the srcT/dstT frames.
                 const p0_w: u32, const p0_h: u32, const p0_stride: u32 = src.getDimensions(T, 0).tuple();
@@ -87,19 +102,12 @@ fn Filter(comptime T: type) type {
                     alloc_n_interp = if (d.k.dh) p0_h else p0_h / 2;
                 }
 
-                const tid = std.Thread.getCurrentId();
-                const scratch: *Scratch = blk: {
-                    d.pool_lock.lockUncancelable(io);
-                    defer d.pool_lock.unlock(io);
-                    if (d.pool.get(tid)) |s| break :blk s;
-                    const s = allocScratch(alloc_w, alloc_stride, alloc_n_interp, d.k.hp, srcT_rows, dstT_rows, @sizeOf(T)) catch {
-                        zapi.setFilterError(if (d.k.horizontal) "EEDI3H: failed to allocate memory." else "EEDI3: failed to allocate memory.");
-                        dst.deinit();
-                        return null;
-                    };
-                    d.pool.put(tid, s) catch unreachable;
-                    break :blk s;
+                const scratch = acquireScratch(d, alloc_w, alloc_stride, alloc_n_interp, srcT_rows, dstT_rows, @sizeOf(T)) orelse {
+                    zapi.setFilterError(if (d.k.horizontal) "EEDI3H: failed to allocate memory." else "EEDI3: failed to allocate memory.");
+                    dst.deinit();
+                    return null;
                 };
+                defer releaseScratch(d, scratch);
 
                 // mclip is always a single full-res Gray plane (see createImpl); chroma
                 // planes spatially OR-downsample each 2^subSamplingW x 2^subSamplingH block.
@@ -181,9 +189,8 @@ fn Filter(comptime T: type) type {
 
 fn free(instance_data: ?*anyopaque, _: ?*vs.Core, vsapi: ?*const vs.API) callconv(.c) void {
     const d: *Data = @ptrCast(@alignCast(instance_data));
-    var it = d.pool.valueIterator();
-    while (it.next()) |s| freeScratch(s.*);
-    d.pool.deinit();
+    for (d.pool.items) |s| freeScratch(s);
+    d.pool.deinit(allocator);
     vsapi.?.freeNode.?(d.node);
     vsapi.?.freeNode.?(d.sclip);
     vsapi.?.freeNode.?(d.mclip);
@@ -353,21 +360,22 @@ fn createImpl(comptime horizontal: bool, comptime filter_name: [:0]const u8, in:
     const float = d.vi.format.sampleType == .Float;
     d.k = core.Data.init(params, horizontal, float, @intCast(d.vi.format.bitsPerSample));
 
-    d.pool_lock = .init;
-    d.pool = std.AutoHashMap(std.Thread.Id, *Scratch).init(allocator);
-
     const data: *Data = allocator.create(Data) catch unreachable;
     data.* = d;
     keep_node = true;
 
-    const dep_sources = [_]?*vs.Node{ d.node, d.sclip, d.mclip };
+    const src_rp: vs.RequestPattern = if (d.k.field > 1) .General else .StrictSpatial;
     var dep_buf: [3]vs.FilterDependency = undefined;
     var ndeps: usize = 0;
-    for (dep_sources) |source| {
-        if (source != null) {
-            dep_buf[ndeps] = .{ .source = source, .requestPattern = .StrictSpatial };
-            ndeps += 1;
-        }
+    dep_buf[ndeps] = .{ .source = d.node, .requestPattern = src_rp };
+    ndeps += 1;
+    if (d.sclip) |sc| {
+        dep_buf[ndeps] = .{ .source = sc, .requestPattern = .StrictSpatial };
+        ndeps += 1;
+    }
+    if (d.mclip) |mc| {
+        dep_buf[ndeps] = .{ .source = mc, .requestPattern = src_rp };
+        ndeps += 1;
     }
     const get_frame: vs.FilterGetFrame = if (d.vi.format.sampleType == .Float)
         &Filter(f32).getFrame

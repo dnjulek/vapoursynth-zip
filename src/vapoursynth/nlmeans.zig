@@ -36,20 +36,22 @@ const Data = struct {
     peak: f32 = 1.0,
 
     pool_lock: std.Io.Mutex = .init,
-    pool: std.AutoHashMap(std.Thread.Id, *filter.Scratch) = undefined,
+    pool: std.ArrayList(*filter.Scratch) = .empty,
 };
 
 fn acquireScratch(d: *Data) ?*filter.Scratch {
-    const tid = std.Thread.getCurrentId();
+    {
+        d.pool_lock.lockUncancelable(vszip.io);
+        defer d.pool_lock.unlock(vszip.io);
+        if (d.pool.pop()) |sc| return sc;
+    }
+    return filter.Scratch.create(&d.cfg, d.ref_node != null) catch null;
+}
+
+fn releaseScratch(d: *Data, sc: *filter.Scratch) void {
     d.pool_lock.lockUncancelable(vszip.io);
     defer d.pool_lock.unlock(vszip.io);
-    if (d.pool.get(tid)) |sc| return sc;
-    const sc = filter.Scratch.create(&d.cfg, d.ref_node != null) catch return null;
-    d.pool.put(tid, sc) catch {
-        sc.destroy();
-        return null;
-    };
-    return sc;
+    d.pool.append(allocator, sc) catch sc.destroy();
 }
 
 fn NLMeans(comptime T: type, comptime ref: Ref, comptime wmode: u32) type {
@@ -97,6 +99,7 @@ fn NLMeans(comptime T: type, comptime ref: Ref, comptime wmode: u32) type {
             const dst = center.newVideoFrameCopyPlanes(process);
 
             const sc = acquireScratch(d) orelse return hz.frameOom(&zapi, filter_name, dst);
+            defer releaseScratch(d, sc);
 
             // window layer t = d + k holds frame n + k
             var src_planes: [max_planes]In = undefined;
@@ -154,9 +157,8 @@ fn nlmFree(instance_data: ?*anyopaque, core: ?*vs.Core, vsapi: ?*const vs.API) c
     const d: *Data = @ptrCast(@alignCast(instance_data));
     const zapi = ZAPI.init(vsapi, core, null);
 
-    var it = d.pool.valueIterator();
-    while (it.next()) |sc| sc.*.destroy();
-    d.pool.deinit();
+    for (d.pool.items) |sc| sc.destroy();
+    d.pool.deinit(allocator);
 
     zapi.freeNode(d.node);
     zapi.freeNode(d.ref_node);
@@ -253,8 +255,6 @@ pub fn createCpu(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.C
 
     const data: *Data = allocator.create(Data) catch unreachable;
     data.* = d;
-    data.pool_lock = .init;
-    data.pool = std.AutoHashMap(std.Thread.Id, *filter.Scratch).init(allocator);
 
     const rp: vs.RequestPattern = if (d.cfg.d > 0) .General else .StrictSpatial;
     var deps_buf: [2]vs.FilterDependency = .{

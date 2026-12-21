@@ -191,7 +191,7 @@ inline fn ceilN(x: u32) u32 {
 /// registers on AVX2.
 const batch = 4;
 
-/// Per-thread working memory for one plane geometry.
+/// Per in-flight request working memory for one plane geometry.
 pub const Scratch = struct {
     mem: []align(common.vec_len) f32,
     /// source window, layers * channels planes of bh rows x bw

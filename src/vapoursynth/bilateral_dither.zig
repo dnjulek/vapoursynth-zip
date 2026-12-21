@@ -180,9 +180,10 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
     const data = allocator.create(Data) catch unreachable;
     data.* = d;
 
+    const rp_ref: vs.RequestPattern = if (d.ref != null and d.vi.numFrames <= zapi.getVideoInfo(d.ref).numFrames) .StrictSpatial else .FrameReuseLastOnly;
     var deps = [_]vs.FilterDependency{
         .{ .source = d.node, .requestPattern = .StrictSpatial },
-        .{ .source = d.ref, .requestPattern = .StrictSpatial },
+        .{ .source = d.ref, .requestPattern = rp_ref },
     };
     const num_deps: usize = if (d.ref != null) 2 else 1;
 

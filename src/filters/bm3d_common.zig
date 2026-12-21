@@ -171,8 +171,12 @@ pub const TemporalCache = struct {
     width: [3]u32,
     height: [3]u32,
     total_rows: u32,
-    /// target count above which unpinned targets are evicted
-    cap: u32,
+    /// unpinned (speculative) target cap; a stage feeds targets up to 2r on each side
+    unpinned_cap: u32,
+    /// max frame distance from an active stream cursor treated as sequential
+    seq_window: u32,
+    /// max produce() requests before an untouched stream cursor expires
+    cursor_ttl: u32,
 
     lock: std.Io.Mutex = .init,
     cond: std.Io.Condition = .init,
@@ -183,9 +187,19 @@ pub const TemporalCache = struct {
     /// recreating the target
     done: [64]i32 = @splat(-1),
     done_pos: usize = 0,
-    /// retired targets kept for reuse: a fresh one costs page faults on two
-    /// full planes per processed plane, under the cache lock
+    /// LRU of up to 4 active stream cursors so multiple concurrent streams on
+    /// one node stay sequential while random seeks flush speculative state
+    recent: [4]Cursor = @splat(.{}),
+    req_seq: u64 = 0,
+    speculate: bool = false,
+    /// retired targets kept for reuse during sequential streaming: avoids
+    /// repeated page faults on full-plane accumulators under the cache lock
     spare: [4]?*Target = @splat(null),
+
+    const Cursor = struct {
+        frame: i32 = -1,
+        seq: u64 = 0,
+    };
 
     pub const Target = struct {
         n: i32,
@@ -202,8 +216,8 @@ pub const TemporalCache = struct {
         den: [3][]f32 = .{ &.{}, &.{}, &.{} },
         /// per plane and row: index of the next contribution to fold
         next: [3][]u8 = .{ &.{}, &.{}, &.{} },
-        /// per plane, contribution (up to max_window) and row: a row (num
-        /// then den) that arrived before its turn; all null when retired
+        /// per plane, contribution (0..2r) and row: a row (num then den) that
+        /// arrived before its turn; all null when retired
         parked: [3][]?[*]f32 = .{ &.{}, &.{}, &.{} },
         /// rows (all planes) received per contribution
         received: [max_window]u32 = @splat(0),
@@ -237,10 +251,12 @@ pub const TemporalCache = struct {
     };
 
     pub fn init(radius: u32, num_frames: i32, process: [3]bool, width: [3]u32, height: [3]u32, threads: u32) TemporalCache {
+        std.debug.assert(radius > 0);
         var rows: u32 = 0;
         for (0..3) |p| {
             if (process[p]) rows += height[p];
         }
+        const seq_window = threads + 2 * radius + 2;
         return .{
             .radius = @intCast(radius),
             .num_frames = num_frames,
@@ -248,9 +264,9 @@ pub const TemporalCache = struct {
             .width = width,
             .height = height,
             .total_rows = rows,
-            // requested frames, plus the 2r ahead that the stages computed
-            // for them already feed
-            .cap = threads + 4 * radius + 2,
+            .unpinned_cap = 4 * radius + 2,
+            .seq_window = seq_window,
+            .cursor_ttl = 4 * seq_window,
         };
     }
 
@@ -302,44 +318,99 @@ pub const TemporalCache = struct {
         const t = try allocator.create(Target);
         t.* = .{ .n = -1, .k = 0, .contribs = undefined, .remaining = 0 };
         errdefer t.destroy(self);
+        const k: usize = @intCast(2 * self.radius + 1);
         for (0..3) |p| {
             if (!self.process[p]) continue;
             const plane = @as(usize, self.width[p]) * self.height[p];
             t.num[p] = try allocator.alloc(f32, plane);
             t.den[p] = try allocator.alloc(f32, plane);
             t.next[p] = try allocator.alloc(u8, self.height[p]);
-            t.parked[p] = try allocator.alloc(?[*]f32, max_window * @as(usize, self.height[p]));
+            t.parked[p] = try allocator.alloc(?[*]f32, k * @as(usize, self.height[p]));
             @memset(t.parked[p], null);
         }
         return t;
     }
 
-    /// Drops a target already out of `targets`: kept as a spare if there is
-    /// room. Cache lock held.
+    /// Drops a target already out of `targets`: kept as a spare only while
+    /// streaming sequentially. Cache lock held.
     fn retire(self: *TemporalCache, t: *Target) void {
         t.freeParked(self);
-        for (&self.spare) |*sp| {
-            if (sp.* == null) {
-                sp.* = t;
-                return;
+        if (self.speculate) {
+            for (&self.spare) |*sp| {
+                if (sp.* == null) {
+                    sp.* = t;
+                    return;
+                }
             }
         }
         t.destroy(self);
     }
 
-    /// Evicts unpinned targets, farthest from `near` first, until below cap.
-    fn makeRoom(self: *TemporalCache, near: i32) void {
-        while (self.targets.count() >= self.cap) {
+    fn unpinnedCount(self: *const TemporalCache) u32 {
+        var count: u32 = 0;
+        var it = self.targets.valueIterator();
+        while (it.next()) |tp| {
+            if (tp.*.pins == 0) count += 1;
+        }
+        return count;
+    }
+
+    fn cursorActive(self: *const TemporalCache, c: Cursor) bool {
+        return c.frame >= 0 and (self.req_seq - c.seq) <= self.cursor_ttl;
+    }
+
+    fn nearestCursorDist(self: *const TemporalCache, n: i32, extra: i32) u64 {
+        var best: u64 = @abs(@as(i64, n) - extra);
+        for (self.recent) |c| {
+            if (self.cursorActive(c)) best = @min(best, @abs(@as(i64, n) - c.frame));
+        }
+        return best;
+    }
+
+    /// Evicts unpinned targets, farthest from all active stream cursors first,
+    /// until strictly below `unpinned_cap`. Cache lock held.
+    fn makeRoomUnpinned(self: *TemporalCache, near: i32) void {
+        while (self.unpinnedCount() >= self.unpinned_cap) {
             var victim: ?*Target = null;
+            var victim_dist: u64 = 0;
             var it = self.targets.valueIterator();
             while (it.next()) |tp| {
                 const t = tp.*;
                 if (t.pins > 0) continue;
-                if (victim == null or @abs(t.n - near) > @abs(victim.?.n - near)) victim = t;
+                const d = self.nearestCursorDist(t.n, near);
+                if (victim == null or d > victim_dist) {
+                    victim = t;
+                    victim_dist = d;
+                }
             }
             const v = victim orelse return;
             _ = self.targets.remove(v.n);
             self.retire(v);
+        }
+    }
+
+    /// Drops every unpinned target and cached spare buffer immediately (used
+    /// on random seeks so after a seek the instance retains no speculative
+    /// planes). Cache lock held.
+    fn evictIdle(self: *TemporalCache) void {
+        while (true) {
+            var victim: ?*Target = null;
+            var it = self.targets.valueIterator();
+            while (it.next()) |tp| {
+                if (tp.*.pins == 0) {
+                    victim = tp.*;
+                    break;
+                }
+            }
+            const v = victim orelse break;
+            _ = self.targets.remove(v.n);
+            v.destroy(self);
+        }
+        for (&self.spare) |*sp| {
+            if (sp.*) |t| {
+                t.destroy(self);
+                sp.* = null;
+            }
         }
     }
 
@@ -370,15 +441,15 @@ pub const TemporalCache = struct {
         }
     }
 
-    /// Target n, pinned; created when missing if there is room (the request
-    /// usually follows), never for returned frames.
+    /// Target n, pinned; folds into any existing target, and speculatively
+    /// creates missing targets only while streaming sequentially.
     fn pinFor(self: *TemporalCache, n: i32) ?*Target {
         self.lock.lockUncancelable(io);
         defer self.lock.unlock(io);
         const t = self.targets.get(n) orelse blk: {
-            if (self.isDone(n)) return null;
-            self.makeRoom(n);
-            if (self.targets.count() >= self.cap) return null;
+            if (!self.speculate or self.isDone(n)) return null;
+            self.makeRoomUnpinned(n);
+            if (self.unpinnedCount() >= self.unpinned_cap) return null;
             break :blk self.create(n) catch return null;
         };
         t.pins += 1;
@@ -388,11 +459,16 @@ pub const TemporalCache = struct {
     /// Cache lock held.
     fn unpin(self: *TemporalCache, t: *Target) void {
         t.pins -= 1;
-        if (t.pins > 0 or !t.returned) return;
-        _ = self.targets.remove(t.n);
-        self.done[self.done_pos] = t.n;
-        self.done_pos = (self.done_pos + 1) % self.done.len;
-        self.retire(t);
+        if (t.pins > 0) return;
+        if (t.returned) {
+            _ = self.targets.remove(t.n);
+            self.done[self.done_pos] = t.n;
+            self.done_pos = (self.done_pos + 1) % self.done.len;
+            self.retire(t);
+        } else if (!self.speculate) {
+            _ = self.targets.remove(t.n);
+            t.destroy(self);
+        }
     }
 
     fn foldInto(self: *TemporalCache, t: *Target, m: i32, slot: u32, p: usize, y: u32, num: []const f32, den: []const f32) void {
@@ -459,15 +535,39 @@ pub const TemporalCache = struct {
         self.lock.lockUncancelable(io);
         defer self.lock.unlock(io);
 
+        // Match `n` against the nearest active stream cursor; if found, advance
+        // that cursor in place and move it to the front. Otherwise treat as a
+        // seek (or new stream start), flushing speculative targets and spares.
+        self.req_seq += 1;
+        var hit: ?usize = null;
+        var best_dist: u64 = self.seq_window + 1;
+        for (self.recent, 0..) |c, idx| {
+            if (!self.cursorActive(c)) continue;
+            const d = @abs(@as(i64, n) - c.frame);
+            if (d < best_dist) {
+                best_dist = d;
+                hit = idx;
+            }
+        }
+        if (hit) |idx| {
+            var j = idx;
+            while (j > 0) : (j -= 1) self.recent[j] = self.recent[j - 1];
+            self.recent[0] = .{ .frame = n, .seq = self.req_seq };
+            self.speculate = true;
+        } else {
+            var j: usize = self.recent.len - 1;
+            while (j > 0) : (j -= 1) self.recent[j] = self.recent[j - 1];
+            self.recent[0] = .{ .frame = n, .seq = self.req_seq };
+            self.speculate = false;
+            self.evictIdle();
+        }
+
         for (&self.done) |*d| {
             if (d.* == n) d.* = -1;
         }
-        const t = self.targets.get(n) orelse blk: {
-            self.makeRoom(n);
-            break :blk try self.create(n);
-        };
+        const t = self.targets.get(n) orelse try self.create(n);
         t.pins += 1;
-        errdefer t.pins -= 1;
+        errdefer self.unpin(t);
 
         while (true) {
             // a missing contribution whose stage nobody is computing

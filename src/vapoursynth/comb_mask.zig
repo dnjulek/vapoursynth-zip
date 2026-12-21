@@ -128,7 +128,7 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
     data.* = d;
 
     var deps = [_]vs.FilterDependency{
-        .{ .source = d.node, .requestPattern = .StrictSpatial },
+        .{ .source = d.node, .requestPattern = if (mthresh > 0) .General else .StrictSpatial },
     };
 
     var gf: vs.FilterGetFrame = undefined;

@@ -357,8 +357,8 @@ pub fn create(ctx: *avs.Create) !avs.Value {
         }
     }
 
-    // The cache's eviction threshold counts requests in flight; AviSynth
-    // doesn't report its Prefetch thread count, so assume one per CPU.
+    // The cache's sequential-access window scales with requests in flight;
+    // AviSynth doesn't report its Prefetch thread count, so assume one per CPU.
     if (radius > 0) {
         const threads: u32 = @intCast(std.Thread.getCpuCount() catch 8);
         d.cache = bc.TemporalCache.init(radius, vi.num_frames, process, pw, ph, threads);

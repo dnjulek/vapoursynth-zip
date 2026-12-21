@@ -1042,7 +1042,7 @@ pub fn divideRow(out: []f32, num: []const f32, den: []const f32) void {
     while (x < out.len) : (x += 1) out[x] = num[x] / den[x];
 }
 
-/// Per-thread scratch of one filter instance: a ring per entry.
+/// Per in-flight request scratch of one filter instance: a ring per entry.
 pub const Scratch = struct {
     rings: [3]?Ring = .{ null, null, null },
 

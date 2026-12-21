@@ -31,20 +31,22 @@ const Data = struct {
     cache: bc.TemporalCache = undefined,
 
     pool_lock: std.Io.Mutex = .init,
-    pool: std.AutoHashMap(std.Thread.Id, *Bufs) = undefined,
+    pool: std.ArrayList(*Bufs) = .empty,
 };
 
 fn acquireBufs(d: *Data) ?*Bufs {
-    const tid = std.Thread.getCurrentId();
+    {
+        d.pool_lock.lockUncancelable(vszip.io);
+        defer d.pool_lock.unlock(vszip.io);
+        if (d.pool.pop()) |b| return b;
+    }
+    return Bufs.create(&d.cfg) catch null;
+}
+
+fn releaseBufs(d: *Data, b: *Bufs) void {
     d.pool_lock.lockUncancelable(vszip.io);
     defer d.pool_lock.unlock(vszip.io);
-    if (d.pool.get(tid)) |b| return b;
-    const b = Bufs.create(&d.cfg) catch return null;
-    d.pool.put(tid, b) catch {
-        b.destroy();
-        return null;
-    };
-    return b;
+    d.pool.append(allocator, b) catch Bufs.destroy(b);
 }
 
 fn Wnnm(comptime BS: ?u32) type {
@@ -67,6 +69,7 @@ fn Wnnm(comptime BS: ?u32) type {
             const dst = src.newVideoFrameCopyPlanes(d.cfg.process);
 
             const bufs = acquireBufs(d) orelse return hz.frameOom(&zapi, filter_name, dst);
+            defer releaseBufs(d, bufs);
 
             var plane: u32 = 0;
             while (plane < d.vi.format.numPlanes) : (plane += 1) {
@@ -190,6 +193,7 @@ fn Wnnm(comptime BS: ?u32) type {
 
             const dst = fr.src[@intCast(n - lo)].newVideoFrameCopyPlanes(d.cfg.process);
             const bufs = acquireBufs(d) orelse return hz.frameOom(&zapi, filter_name, dst);
+            defer releaseBufs(d, bufs);
             const stages: Stages = .{ .d = d, .fr = &fr, .bufs = bufs };
             const out: Out = .{ .dst = dst };
             d.cache.produce(n, &stages, &out) catch return hz.frameOom(&zapi, filter_name, dst);
@@ -202,9 +206,8 @@ fn wnnmFree(instance_data: ?*anyopaque, core: ?*vs.Core, vsapi: ?*const vs.API) 
     const d: *Data = @ptrCast(@alignCast(instance_data));
     const zapi = ZAPI.init(vsapi, core, null);
 
-    var it = d.pool.valueIterator();
-    while (it.next()) |b| Bufs.destroy(b.*);
-    d.pool.deinit();
+    for (d.pool.items) |b| Bufs.destroy(b);
+    d.pool.deinit(allocator);
     if (d.cfg.radius > 0) d.cache.deinit();
 
     zapi.freeNode(d.node);
@@ -291,8 +294,6 @@ pub fn create(in: ?*const vs.Map, out: ?*vs.Map, _: ?*anyopaque, core: ?*vs.Core
 
     const data: *Data = allocator.create(Data) catch unreachable;
     data.* = d;
-    data.pool_lock = .init;
-    data.pool = std.AutoHashMap(std.Thread.Id, *Bufs).init(allocator);
 
     if (d.cfg.radius == 0) {
         var deps_buf: [2]vs.FilterDependency = undefined;
