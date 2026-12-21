@@ -29,8 +29,27 @@ pub const hlg_c: f32 = 0.55991073;
 pub const hlg_ref: f32 = 1000.0 / sdr_white;
 const hlg_75: f32 = 3.17955;
 
-inline fn powf(x: f32, y: f32) f32 {
-    return math.pow(f32, x, y);
+// Evaluate scalar setup transcendentals in f64 before rounding to f32: Zig's
+// std.math.pow(f32, x, y) computes @exp(y * @log(x)) in f32 via OS libm, which
+// loses ~40 ULPs at pq_m2=78.84 and diverges between glibc/UCRT/Apple libSystem.
+pub inline fn powf(x: f32, y: f32) f32 {
+    return @floatCast(math.pow(f64, x, y));
+}
+
+inline fn logf(x: f32) f32 {
+    return @floatCast(@log(@as(f64, x)));
+}
+
+inline fn expf(x: f32) f32 {
+    return @floatCast(@exp(@as(f64, x)));
+}
+
+inline fn cosf(x: f32) f32 {
+    return @floatCast(@cos(@as(f64, x)));
+}
+
+inline fn sinf(x: f32) f32 {
+    return @floatCast(@sin(@as(f64, x)));
 }
 
 inline fn mix(a: f32, b: f32, x: f32) f32 {
@@ -157,7 +176,7 @@ pub const Prim = enum(u8) {
     pub const count = 18;
 
     pub fn isWideGamut(p: Prim) bool {
-        return @intFromEnum(p) >= @intFromEnum(Prim.bt2020);
+        return @backingInt(p) >= @backingInt(Prim.bt2020);
     }
 };
 
@@ -615,7 +634,7 @@ pub const ToneFn = enum(u8) {
 
     pub fn fromName(name: []const u8) ?ToneFn {
         for (names, 0..) |n, i| {
-            if (std.mem.eql(u8, n, name)) return @enumFromInt(i);
+            if (std.mem.eql(u8, n, name)) return @fromBackingInt(@intCast(i));
         }
         return null;
     }
@@ -930,7 +949,7 @@ fn bt2446a(lut: []f32, p: *const ToneParams) void {
     const psdr = 1 + 32 * powf(p.output_max / 10000, 1.0 / 2.4);
     for (lut) |*v| {
         var x = powf(rescaleIn(v.*, p), 1.0 / 2.4);
-        x = @log(1 + (phdr - 1) * x) / @log(phdr);
+        x = logf(1 + (phdr - 1) * x) / logf(phdr);
         if (x <= 0.7399) {
             x = 1.0770 * x;
         } else if (x < 0.9909) {
@@ -1038,7 +1057,7 @@ fn hableMap(lut: []f32, p: *const ToneParams) void {
 fn gammaMap(lut: []f32, p: *const ToneParams) void {
     const peak = rescale(p.input_max, p);
     const cutoff = p.constants.linear_knee;
-    const gamma = @log(cutoff) / @log(cutoff / peak);
+    const gamma = logf(cutoff) / logf(cutoff / peak);
     for (lut) |*v| {
         var x = rescale(v.*, p);
         x = if (x > cutoff) powf(x / peak, gamma) else x;
@@ -1197,7 +1216,7 @@ fn ipt2ich(c: IPT) ICh {
 }
 
 fn ich2ipt(c: ICh) IPT {
-    return .{ .I = c.I, .P = c.C * @cos(c.h), .T = c.C * @sin(c.h) };
+    return .{ .I = c.I, .P = c.C * cosf(c.h), .T = c.C * sinf(c.h) };
 }
 
 const pq_lut_size = 1024;
@@ -1644,7 +1663,7 @@ pub const PeakState = struct {
                 if (@abs(x.* - d.*) < epsilon) x.* = d.*;
             }
         }
-        const coeff: f32 = if (p.smoothing_period == 0) 1.0 else 1.0 - @exp(-1.0 / p.smoothing_period);
+        const coeff: f32 = if (p.smoothing_period == 0) 1.0 else 1.0 - expf(-1.0 / p.smoothing_period);
         for (st, v) |d, x| d.* += coeff * (x - d.*);
 
         if (p.scene_threshold_low > 0 and p.scene_threshold_high > 0) {

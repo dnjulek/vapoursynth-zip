@@ -457,15 +457,15 @@ const Transfer = struct {
         const r = tc.linearRange(c);
         switch (c.trc) {
             .bt1886 => {
-                const lb = math.pow(f32, r.min, 1.0 / 2.4);
-                const lw = math.pow(f32, r.max, 1.0 / 2.4);
+                const lb = tc.powf(r.min, 1.0 / 2.4);
+                const lw = tc.powf(r.max, 1.0 / 2.4);
                 t.gain = 1.0 / (lw - lb);
                 t.b = lb / (lw - lb);
             },
             .pq => {},
             .hlg => {
-                const y = 1.2 * math.pow(f32, 1.111, @log2(r.max / tc.hlg_ref));
-                t.hlg_b = @sqrt(3 * math.pow(f32, r.min / r.max, 1 / y));
+                const y = 1.2 * tc.powf(1.111, @floatCast(@log2(@as(f64, r.max / tc.hlg_ref))));
+                t.hlg_b = @sqrt(3 * tc.powf(r.min / r.max, 1 / y));
                 t.hlg_max = r.max;
                 t.hlg_exp = if (inverse) (1 - y) / y else y - 1;
                 t.coeffs = tc.rgb2xyz(tc.rawPrimaries(c.prim))[1];
@@ -2228,7 +2228,7 @@ fn buildFeatures(comptime T: type, cfg: *const Config, p: *const Plan, src: Plan
     }
     if (lin) |l| l.filled = true;
 
-    var f: Features =.{ .w = cw, .h = ch, .low = &.{}, .xt = &.{}, .yt = &.{}, .vrow = &.{} };
+    var f: Features = .{ .w = cw, .h = ch, .low = &.{}, .xt = &.{}, .yt = &.{}, .vrow = &.{} };
     errdefer f.deinit();
     f.low = try allocator.alloc(f32, @as(usize, cw) * ch);
     @memset(f.low, 0);
