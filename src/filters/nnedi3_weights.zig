@@ -147,7 +147,27 @@ fn releaseCached() void {
     }
 }
 
+const ReadResult = struct {
+    alloc: std.mem.Allocator,
+    path: []const u8,
+    bytes: LoadError![]u8 = error.OpenFailed,
+};
+
+fn readAndVerifyThread(res: *ReadResult) void {
+    res.bytes = readAndVerifyFileImpl(res.alloc, res.path);
+}
+
+/// Runs on a dedicated 8 MiB stack thread because `std.Io.Dir.openFile` on
+/// Windows calls `wToPrefixedFileW` (>1 MiB stack in Debug, >450 KiB in
+/// ReleaseFast), which overflows 1 MiB host stacks such as `vspipe.exe`.
 pub fn readAndVerifyFile(alloc: std.mem.Allocator, path: []const u8) LoadError![]u8 {
+    var res: ReadResult = .{ .alloc = alloc, .path = path };
+    const thread = std.Thread.spawn(.{ .stack_size = 8 * 1024 * 1024 }, readAndVerifyThread, .{&res}) catch return error.OutOfMemory;
+    thread.join();
+    return res.bytes;
+}
+
+fn readAndVerifyFileImpl(alloc: std.mem.Allocator, path: []const u8) LoadError![]u8 {
     const file = std.Io.Dir.cwd().openFile(common.io, path, .{}) catch return error.OpenFailed;
     defer file.close(common.io);
 

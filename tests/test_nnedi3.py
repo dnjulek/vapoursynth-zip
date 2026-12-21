@@ -1,4 +1,8 @@
 import hashlib
+import shutil
+import subprocess
+import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -428,3 +432,30 @@ def test_odd_plane_height_rejected_without_dh(grays, yuv420):
 )
 def test_all_supported_formats_run(make_clip, fmt):
     make_clip(fmt).vszip.NNEDI3(field=1).get_frame(0)
+
+
+def test_vspipe_small_stack_weights_load(core, tmp_path):
+    """Regression: loading external nnedi3_weights.bin must not overflow vspipe's 1 MiB stack."""
+    vspipe = None
+    if sys.platform == "win32":
+        cand = Path(vs.__file__).resolve().parent / "vspipe.exe"
+        if cand.is_file():
+            vspipe = str(cand)
+    if vspipe is None:
+        vspipe = shutil.which("vspipe")
+    if vspipe is None:
+        pytest.skip("vspipe executable not found")
+
+    plugin_path = core.vszip.plugin_path
+    assert plugin_path
+    vpy = tmp_path / "nnedi3_stack.vpy"
+    vpy.write_text(
+        "import vapoursynth as vs\n"
+        "core = vs.core\n"
+        f"if not hasattr(core, 'vszip'): core.std.LoadPlugin({plugin_path!r})\n"
+        "c = core.std.BlankClip(width=64, height=64, format=vs.YUV420P16, length=2)\n"
+        "c.vszip.NNEDI3(field=1).set_output()\n",
+        encoding="utf-8",
+    )
+    proc = subprocess.run([vspipe, "-p", str(vpy), "."], capture_output=True, timeout=60)
+    assert proc.returncode == 0, f"vspipe exited {proc.returncode:#x}: {proc.stderr.decode(errors='replace')}"
