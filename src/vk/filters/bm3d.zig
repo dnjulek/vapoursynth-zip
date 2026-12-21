@@ -1,14 +1,14 @@
 //! Native Vulkan 1.4 `BM3D` filter (32-bit float spatio-temporal block-matching & 3D collaborative filtering).
 //!
-//! - `BM3D`: 32-bit float spatio-temporal block-matching & 3D collaborative filtering.
-//!   Reads temporal/ref GPU frames directly via `SrcEntry` BDA table (zero `d_src` copy),
-//!   accumulates with 100% deterministic hardware `i32` fixed-point `atomicAddDeviceI32`,
-//!   and for `radius > 0` writes directly into the stacked GPU output frame in-place (zero `d_res` scratch).
-//! - `VAggregate`: native `vnode:gpu` temporal aggregator over `2*r + 1` stacked GPU frames,
-//!   aliasing unprocessed planes zero-copy from `src`.
-//! - `BM3Dv2`: for `radius == 0`, runs `BM3D` directly; for `radius > 0`, runs a fused single-submit
-//!   `.ParallelRequests` filter with an internal fixed-size LRU `AccCache` pool of device-local `i32`
-//!   accumulator buffers (falling back to composed `BM3D` + GPU `VAggregate` if VRAM budget is too tight).
+//! Only `vszip.BM3D` is registered publicly:
+//! - `radius == 0`: runs spatial BM3D directly (`getFrame`), reading frames via a `SrcEntry` BDA table
+//!   and accumulating deterministically with hardware `i32` fixed-point `atomicAddDeviceI32`.
+//! - `radius > 0` (fused path, default when VRAM budget fits): single-submit `.ParallelRequests` node
+//!   (`fusedGetFrame`) with an internal fixed-size LRU `AccCache` pool of device-local `i32` accumulators
+//!   and an inline `vaggregate_i32_vec4` pass.
+//! - `radius > 0` (fallback path when VRAM budget is too tight): stacked `i32` frames (`getFrame`) fed
+//!   into an internal temporal aggregation node (`createVAggregateFallback`, `vaggregate_i32`), aliasing
+//!   unprocessed planes zero-copy from `src`.
 
 const std = @import("std");
 const math = std.math;
@@ -630,7 +630,7 @@ fn fusedGetFrame(
     for (0..n_uniq_k) |ui| {
         if (!slot_load[ui]) continue;
         if (!ensureSlotBuffer(ctx, &d.acc_cache.slots[slot_idx[ui]], d.acc_cache.slot_bytes)) {
-            vkutil.setFrameError(zapi, "BM3Dv2: failed to allocate accumulator GPU buffer");
+            vkutil.setFrameError(zapi, "BM3D: failed to allocate accumulator GPU buffer");
             return null;
         }
         n_miss += 1;
@@ -729,8 +729,8 @@ fn fusedGetFrame(
     }
 
     var rec = d.pool.?.acquire() catch |err| {
-        ctx.logCore(.Critical, "BM3Dv2: gpuExecAcquire failed: {}", .{err});
-        vkutil.setFrameError(zapi, "BM3Dv2: failed to begin GPU execution");
+        ctx.logCore(.Critical, "BM3D (fused): gpuExecAcquire failed: {}", .{err});
+        vkutil.setFrameError(zapi, "BM3D: failed to begin GPU execution");
         return null;
     };
     defer rec.abandon();
@@ -744,7 +744,7 @@ fn fusedGetFrame(
     const vagg_scratch_sz: u64 = @max(std.mem.alignForward(usize, vagg_bytes.len, 256), 256);
     const total_scratch_sz: u64 = @as(u64, n_miss) * d.tbl_total_bytes + vagg_scratch_sz;
     const scratch = vkutil.FrameScratch.createDeviceLocal(ctx, total_scratch_sz) catch {
-        vkutil.setFrameError(zapi, "BM3Dv2: failed to allocate scratch GPU buffer");
+        vkutil.setFrameError(zapi, "BM3D: failed to allocate scratch GPU buffer");
         return null;
     };
     rec.usesBuffer(scratch.handle);
@@ -886,8 +886,8 @@ fn fusedGetFrame(
     }
 
     _ = rec.submit() catch |err| {
-        ctx.logCore(.Critical, "BM3Dv2: gpuExecSubmit failed: {}", .{err});
-        vkutil.setFrameError(zapi, "BM3Dv2: GPU submission failed");
+        ctx.logCore(.Critical, "BM3D (fused): gpuExecSubmit failed: {}", .{err});
+        vkutil.setFrameError(zapi, "BM3D: GPU submission failed");
         return null;
     };
 
@@ -1198,7 +1198,7 @@ fn createBm3dImpl(
             const num_slots: usize = @as(usize, d.tw) + 2;
             const max_by_vram: usize = @intCast(@min(cap_bytes / slot_bytes, 64));
             if (max_by_vram >= num_slots) {
-                d.acc_cache = AccCache.init(num_slots, slot_bytes, plane_off, plane_stride) catch return failCreate(map_out, "BM3Dv2: out of memory.");
+                d.acc_cache = AccCache.init(num_slots, slot_bytes, plane_off, plane_stride) catch return failCreate(map_out, "BM3D: out of memory.");
                 use_fused = true;
                 d.vi_out = d.vi;
             }
@@ -1259,7 +1259,7 @@ fn createBm3dImpl(
             .spv = spv_aux,
             .entry = "vaggregate_i32_vec4",
             .layout = d.layout_aux,
-        }) catch return failCreate(map_out, "BM3Dv2: failed to create vaggregate compute pipeline.");
+        }) catch return failCreate(map_out, "BM3D: failed to create vaggregate compute pipeline.");
     }
 
     const data = allocator.create(Data) catch return failCreate(map_out, "BM3D: out of memory.");
@@ -1277,7 +1277,7 @@ fn createBm3dImpl(
             ndeps += 1;
         }
     }
-    const name: [:0]const u8 = if (use_fused) "BM3Dv2" else "BM3D";
+    const name: [:0]const u8 = "BM3D";
     const gf: vs.FilterGetFrame = if (use_fused) &fusedGetFrame else &getFrame;
     const fm: vs.FilterMode = if (use_fused) .ParallelRequests else .Parallel;
     zapi.createVideoFilterEx(out, name, &data.vi_out, gf, free, fm, .{ .gpu_output = true }, dep_buf[0..ndeps], data);
@@ -1408,8 +1408,8 @@ fn aggGetFrame(
     }
 
     var rec = d.pool.?.acquire() catch |err| {
-        ctx.logCore(.Critical, "VAggregate: gpuExecAcquire failed: {}", .{err});
-        vkutil.setFrameError(zapi, "VAggregate: failed to begin GPU execution");
+        ctx.logCore(.Critical, "BM3D (vaggregate): gpuExecAcquire failed: {}", .{err});
+        vkutil.setFrameError(zapi, "BM3D: failed to begin GPU execution");
         return null;
     };
     defer rec.abandon();
@@ -1422,7 +1422,7 @@ fn aggGetFrame(
     const tbl_bytes = std.mem.sliceAsBytes(host_tbl[0..tbl_len]);
     const scratch_sz: u64 = @max(std.mem.alignForward(usize, tbl_bytes.len, 256), 256);
     const scratch = vkutil.FrameScratch.createDeviceLocal(ctx, scratch_sz) catch {
-        vkutil.setFrameError(zapi, "VAggregate: failed to allocate scratch GPU buffer");
+        vkutil.setFrameError(zapi, "BM3D: failed to allocate scratch GPU buffer");
         return null;
     };
     rec.usesBuffer(scratch.handle);
@@ -1449,8 +1449,8 @@ fn aggGetFrame(
     }
 
     _ = rec.submit() catch |err| {
-        ctx.logCore(.Critical, "VAggregate: gpuExecSubmit failed: {}", .{err});
-        vkutil.setFrameError(zapi, "VAggregate: GPU submission failed");
+        ctx.logCore(.Critical, "BM3D (vaggregate): gpuExecSubmit failed: {}", .{err});
+        vkutil.setFrameError(zapi, "BM3D: GPU submission failed");
         return null;
     };
 
@@ -1493,18 +1493,18 @@ fn createVAggregateFallback(
         if (!d.process[p]) d.all_processed = false;
     }
 
-    const ctx = vkctx.acquire(core.?, vsapi.?) catch return vkutil.setCreateError(map_out, "VAggregate: failed to initialize Vulkan context");
+    const ctx = vkctx.acquire(core.?, vsapi.?) catch return vkutil.setCreateError(map_out, "BM3D: failed to initialize Vulkan context");
     d.ctx = ctx;
 
-    d.pool = vkutil.ExecPool.init(ctx, .compute) catch return vkutil.setCreateError(map_out, "VAggregate: failed to create GPU exec pool");
-    d.layout_aux = ctx.createPushOnlyLayout(@sizeOf(sh.AuxPush)) catch return map_out.setError("VAggregate: failed to create pipeline layout.");
+    d.pool = vkutil.ExecPool.init(ctx, .compute) catch return vkutil.setCreateError(map_out, "BM3D: failed to create GPU exec pool");
+    d.layout_aux = ctx.createPushOnlyLayout(@sizeOf(sh.AuxPush)) catch return map_out.setError("BM3D: failed to create pipeline layout.");
     d.pipe_vagg = ctx.createComputePipeline(.{
         .spv = spv_aux,
         .entry = "vaggregate_i32",
         .layout = d.layout_aux,
-    }) catch return map_out.setError("VAggregate: failed to create vaggregate compute pipeline.");
+    }) catch return map_out.setError("BM3D: failed to create vaggregate compute pipeline.");
 
-    const data = allocator.create(AggData) catch return map_out.setError("VAggregate: out of memory.");
+    const data = allocator.create(AggData) catch return map_out.setError("BM3D: out of memory.");
     data.* = d;
     keep = true;
 
@@ -1512,7 +1512,7 @@ fn createVAggregateFallback(
         .{ .source = data.node, .requestPattern = .General },
         .{ .source = data.src_node, .requestPattern = .StrictSpatial },
     };
-    zapi.createVideoFilterEx(out, "VAggregate", &data.src_vi, aggGetFrame, aggFree, .Parallel, .{ .gpu_output = true }, &deps, data);
+    zapi.createVideoFilterEx(out, "BM3D", &data.src_vi, aggGetFrame, aggFree, .Parallel, .{ .gpu_output = true }, &deps, data);
 }
 
 // --- Unified BM3D (internally aggregated via fused AccCache or internal VAggregate fallback) ---

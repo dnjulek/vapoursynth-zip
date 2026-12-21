@@ -30,8 +30,9 @@ pub const hlg_ref: f32 = 1000.0 / sdr_white;
 const hlg_75: f32 = 3.17955;
 
 // Evaluate scalar setup transcendentals in f64 before rounding to f32: Zig's
-// std.math.pow(f32, x, y) computes @exp(y * @log(x)) in f32 via OS libm, which
-// loses ~40 ULPs at pq_m2=78.84 and diverges between glibc/UCRT/Apple libSystem.
+// std.math.pow(f32, x, y) combines repeated squaring for the integer part with
+// @exp(yf * @log(x)) via OS libm for the fractional part in f32, accumulating
+// rounding error (~40 ULPs at pq_m2=78.84) and diverging across OS libms.
 pub inline fn powf(x: f32, y: f32) f32 {
     return @floatCast(math.pow(f64, x, y));
 }

@@ -1,4 +1,4 @@
-//! Shared host/device constants and push-constant layouts for `BM3D` / `BM3Dv2` / `VAggregate` (Vulkan).
+//! Shared host/device constants and push-constant layouts for `BM3D` (Vulkan).
 
 const std = @import("std");
 
@@ -89,7 +89,7 @@ pub const Bm3dPush = extern struct {
     fp_scale: f32,
 };
 
-/// Push constants for `bm3d_aux` (`aggregate`, `res_i2f`, `vaggregate`; 48 bytes).
+/// Push constants for `bm3d_aux` (`aggregate`, `vaggregate_i32`, `vaggregate_i32_vec4`; 48 bytes).
 pub const AuxPush = extern struct {
     dst_addr: u64,
     src_addr: u64,

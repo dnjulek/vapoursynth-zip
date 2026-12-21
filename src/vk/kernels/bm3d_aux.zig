@@ -72,8 +72,8 @@ pub export fn vaggregate_i32() callconv(.{ .spirv_kernel = .{ .x = 32, .y = 8, .
     dst.store(y * pc.dst_stride + x, sum_v / sum_w);
 }
 
-/// Vectorized 4-pixel planar `i32` temporal aggregation (`LDG.128` / `STG.128`) for fused `BM3Dv2`:
-/// preserves exact ascending temporal float sum order (bit-identical to CPU `VAggregate`).
+/// Vectorized 4-pixel planar `i32` temporal aggregation (`LDG.128` / `STG.128`) for fused `BM3D`:
+/// preserves exact ascending temporal float sum order (matches CPU BM3D).
 pub export fn vaggregate_i32_vec4() callconv(.{ .spirv_kernel = .{ .x = 32, .y = 8, .z = 1 } }) void {
     const gx: u32 = spirv.global_invocation_id[0];
     const y: u32 = spirv.global_invocation_id[1];

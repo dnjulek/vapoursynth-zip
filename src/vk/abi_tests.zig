@@ -202,7 +202,7 @@ test "dispatch.tile1D covers groups one-to-one within device limits" {
         try std.testing.expectEqual(g_total, valid_hits);
     }
 
-    // Real-world Vulkan 65,535 boundary counts (DFTTest 66,413; BM3D res_i2f 81,000).
+    // Vulkan 65,535 dispatch-X boundary counts (below, at, and above 65,535).
     for ([_]u64{ 65534, 65535, 65536, 66413, 81000 }) |g_total| {
         const grid = try d.tile1D(g_total, 65535, 65535, 256);
         try std.testing.expect(grid.x <= 65535 and grid.y <= 65535);
